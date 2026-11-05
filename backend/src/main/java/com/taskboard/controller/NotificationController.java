@@ -1,6 +1,6 @@
 package com.taskboard.controller;
 
-import com.taskboard.model.dto.NotificationDTO;
+import com.taskboard.model.dto.response.NotificationDTO;
 import com.taskboard.model.entity.NotificationType;
 import com.taskboard.security.UserPrincipal;
 import com.taskboard.service.NotificationService;
@@ -32,9 +32,9 @@ public class NotificationController {
     @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<NotificationDTO> sendTestNotification(
             @AuthenticationPrincipal UserPrincipal user) {
-        log.info("Creating test notification for user {} (id={})", user.getUsername(), user.getId());
+        log.info("Creating test notification for user {} (id={})", user.getUsername(), user.id());
         NotificationDTO dto = notificationService.createNotification(
-                user.getId(),
+                user.id(),
                 NotificationType.CARD_ASSIGNED,
                 "Test notification",
                 "This is a test notification to verify the pipeline works.",
@@ -47,31 +47,31 @@ public class NotificationController {
             @AuthenticationPrincipal UserPrincipal user,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size) {
-        return ResponseEntity.ok(notificationService.getNotifications(user.getId(), PageRequest.of(page, size)));
+        return ResponseEntity.ok(notificationService.getNotifications(user.id(), PageRequest.of(page, size)));
     }
 
     @GetMapping("/unread")
     public ResponseEntity<List<NotificationDTO>> getUnreadNotifications(
             @AuthenticationPrincipal UserPrincipal user) {
-        return ResponseEntity.ok(notificationService.getUnreadNotifications(user.getId()));
+        return ResponseEntity.ok(notificationService.getUnreadNotifications(user.id()));
     }
 
     @GetMapping("/unread/count")
     public ResponseEntity<Map<String, Long>> getUnreadCount(
             @AuthenticationPrincipal UserPrincipal user) {
-        return ResponseEntity.ok(Map.of("count", notificationService.getUnreadCount(user.getId())));
+        return ResponseEntity.ok(Map.of("count", notificationService.getUnreadCount(user.id())));
     }
 
     @PatchMapping("/{id}/read")
     public ResponseEntity<NotificationDTO> markAsRead(
             @PathVariable Long id,
             @AuthenticationPrincipal UserPrincipal user) {
-        return ResponseEntity.ok(notificationService.markAsRead(id, user.getId()));
+        return ResponseEntity.ok(notificationService.markAsRead(id, user.id()));
     }
 
     @PatchMapping("/read-all")
     public ResponseEntity<Map<String, Integer>> markAllAsRead(
             @AuthenticationPrincipal UserPrincipal user) {
-        return ResponseEntity.ok(Map.of("updated", notificationService.markAllAsRead(user.getId())));
+        return ResponseEntity.ok(Map.of("updated", notificationService.markAllAsRead(user.id())));
     }
 }

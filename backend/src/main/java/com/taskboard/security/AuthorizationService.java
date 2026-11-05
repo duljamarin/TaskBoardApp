@@ -20,7 +20,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Collection;
-import java.util.Optional;
 import java.util.function.Predicate;
 
 /**
@@ -139,11 +138,11 @@ public class AuthorizationService {
         Comment comment = commentRepository.findById(commentId)
                 .orElseThrow(() -> new ResourceNotFoundException("Comment", "id", commentId));
         return comment.getAuthor() != null
-                && comment.getAuthor().getId().equals(user.getId());
+                && comment.getAuthor().getId().equals(user.id());
     }
 
     public Long getCurrentUserId() {
-        return getCurrentUser().getId();
+        return getCurrentUser().id();
     }
 
     public UserPrincipal getCurrentUser() {
@@ -163,7 +162,7 @@ public class AuthorizationService {
     @Transactional(readOnly = true)
     public boolean canAccessBoard(Long boardId, UserPrincipal user) {
         return hasElevatedRole(user.getAuthorities())
-                || boardMemberRepository.existsByBoardIdAndUserId(boardId, user.getId());
+                || boardMemberRepository.existsByBoardIdAndUserId(boardId, user.id());
     }
 
     public void requireBoardAccess(Long boardId) {
@@ -199,10 +198,10 @@ public class AuthorizationService {
      * Admin/moderator bypass all checks.
      */
     private boolean hasRoleOnBoard(Long boardId, BoardMemberRole minimumRole) {
-        return checkBoard(boardId, userId -> {
-            Optional<BoardMemberRole> role = boardMemberRepository.findRoleByBoardIdAndUserId(boardId, userId);
-            return role.map(r -> meetsMinimumRole(r, minimumRole)).orElse(false);
-        });
+        return checkBoard(boardId, userId ->
+                boardMemberRepository.findRoleByBoardIdAndUserId(boardId, userId)
+                        .filter(role -> role.atLeast(minimumRole))
+                        .isPresent());
     }
 
     /**
@@ -220,7 +219,7 @@ public class AuthorizationService {
         if (!(auth.getPrincipal() instanceof UserPrincipal principal)) {
             return false;
         }
-        return membershipCheck.test(principal.getId());
+        return membershipCheck.test(principal.id());
     }
 
     private static boolean hasAuthority(SimpleGrantedAuthority authority) {
@@ -230,9 +229,5 @@ public class AuthorizationService {
 
     private static boolean hasElevatedRole(Collection<? extends GrantedAuthority> authorities) {
         return authorities.contains(ROLE_ADMIN) || authorities.contains(ROLE_MODERATOR);
-    }
-
-    private static boolean meetsMinimumRole(BoardMemberRole actual, BoardMemberRole required) {
-        return actual.ordinal() <= required.ordinal();
     }
 }

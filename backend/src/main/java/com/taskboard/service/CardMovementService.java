@@ -1,9 +1,8 @@
 package com.taskboard.service;
 
 import com.taskboard.exception.ResourceNotFoundException;
-import com.taskboard.model.dto.CardDTO;
-import com.taskboard.model.dto.CardMapper;
-import com.taskboard.model.dto.CardMoveDTO;
+import com.taskboard.model.dto.request.CardMoveDTO;
+import com.taskboard.model.dto.response.CardDTO;
 import com.taskboard.model.entity.*;
 import com.taskboard.repository.CardRepository;
 import com.taskboard.repository.ListRepository;
@@ -37,13 +36,13 @@ public class CardMovementService {
     @Transactional
     public CardDTO moveCard(Long cardId, CardMoveDTO moveDTO, Long userId) {
         log.info("Moving card {} to list {} at position {} by user: {}",
-                cardId, moveDTO.getNewListId(), moveDTO.getNewPosition(), userId);
+                cardId, moveDTO.newListId(), moveDTO.newPosition(), userId);
 
         Card card = cardRepository.findByIdWithDetails(cardId)
                 .orElseThrow(() -> new ResourceNotFoundException("Card", "id", cardId));
 
-        BoardList newList = listRepository.findById(moveDTO.getNewListId())
-                .orElseThrow(() -> new ResourceNotFoundException("List", "id", moveDTO.getNewListId()));
+        BoardList newList = listRepository.findById(moveDTO.newListId())
+                .orElseThrow(() -> new ResourceNotFoundException("List", "id", moveDTO.newListId()));
 
         User mover = userRepository.findById(userId)
                 .orElseThrow(() -> new ResourceNotFoundException("User", "id", userId));
@@ -56,10 +55,10 @@ public class CardMovementService {
         String oldListName = card.getList().getName();
         Integer oldPosition = card.getPosition();
 
-        if (oldListId.equals(moveDTO.getNewListId())) {
-            moveWithinSameList(card, moveDTO.getNewPosition());
+        if (oldListId.equals(moveDTO.newListId())) {
+            moveWithinSameList(card, moveDTO.newPosition());
         } else {
-            moveToDifferentList(card, newList, moveDTO.getNewPosition());
+            moveToDifferentList(card, newList, moveDTO.newPosition());
         }
 
         card = cardRepository.save(card);
@@ -67,7 +66,7 @@ public class CardMovementService {
 
         logCardMoved(card, oldListName, mover);
 
-        CardDTO cardDTO = CardMapper.toDTO(card);
+        CardDTO cardDTO = CardDTO.from(card);
         eventPublisher.publishEvent(CardMovedAppEvent.builder()
                 .cardId(card.getId())
                 .cardTitle(card.getTitle())

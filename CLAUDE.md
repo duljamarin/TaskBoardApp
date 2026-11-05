@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-Full-stack Kanban task management app: Spring Boot 4 backend (Java 21) + React 19 / TypeScript frontend. Real-time updates via WebSocket (STOMP), Redis caching, RabbitMQ event bus, PostgreSQL database.
+Full-stack Kanban task management app: Spring Boot 4 backend (Java 25) + React 19 / TypeScript frontend. Real-time updates via WebSocket (STOMP), Redis caching, RabbitMQ event bus, PostgreSQL database.
 
 ---
 
@@ -53,9 +53,12 @@ controller/     REST endpoints — thin, delegates to service
 service/        Business logic; owns caching (@Cacheable / @CacheEvict)
 repository/     Spring Data JPA interfaces
 model/
-  entity/       JPA entities (Serializable for Redis)
-  dto/          Request/response objects
-  event/        RabbitMQ event payloads
+  entity/       JPA entities (Serializable for Redis) — mutable classes, as JPA requires
+  dto/
+    request/    Inbound request records (validated with Jakarta Validation)
+    response/   Outbound response records (Serializable for Redis)
+  mapper/       Static final entity -> response-DTO mappers
+  event/        RabbitMQ event payloads; sealed `DomainEvent` hierarchy
 security/       JWT filter, UserDetailsService, AuthorizationService
 config/         SecurityConfig, RedisConfig, RabbitMQConfig, WebSocketConfig
 messaging/
@@ -93,7 +96,16 @@ WebSocket connects to `http://localhost:8080/ws` (hardcoded in `services/websock
 
 ## Key conventions
 
-- **MapStruct** for entity ↔ DTO mapping; generated code lives in `target/`.
+- **DTOs and events are records.** Entities stay as Lombok classes (JPA needs mutability). Records
+  carrying more than a handful of components keep a Lombok `@Builder`; defaults and null-collection
+  normalisation go in the compact canonical constructor, which both the builder and Jackson route
+  through.
+- **Mapping is hand-written**, one `final` class with static methods per aggregate in
+  `model/mapper` (no MapStruct despite the dependency being on the IDE's annotation-processor path).
+  Services must not declare their own private `toDTO` — add it to the mapper.
+- `model/event` is a **sealed** `DomainEvent` hierarchy, so consumers dispatch with an exhaustive
+  `switch` and a new event type becomes a compile error in every consumer that ignores it.
+  `EventPublisher` takes `DomainEvent`, not `Object`.
 - **Lombok** is used heavily (`@Builder`, `@Getter/@Setter`, `@RequiredArgsConstructor`, `@Slf4j`).
 - All JPA entities implement `Serializable` (required for Redis serialization).
 - Spring profile `test` activates `application-test.yml` which swaps to H2 and disables external dependencies.

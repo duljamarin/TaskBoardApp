@@ -1,7 +1,8 @@
 package com.taskboard.service;
 
 import com.taskboard.exception.ResourceNotFoundException;
-import com.taskboard.model.dto.*;
+import com.taskboard.model.dto.request.CreateBoardRequest;
+import com.taskboard.model.dto.response.BoardDTO;
 import com.taskboard.model.entity.*;
 import com.taskboard.repository.BoardMemberRepository;
 import com.taskboard.repository.BoardRepository;
@@ -16,7 +17,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
-import java.util.stream.Collectors;
 
 /**
  * Service for board operations.
@@ -44,13 +44,13 @@ public class BoardService {
 
         // Batch-fetch cards for ALL boards in one query (fixes N+1)
         if (!boards.isEmpty()) {
-            List<Long> boardIds = boards.stream().map(Board::getId).collect(Collectors.toList());
+            List<Long> boardIds = boards.stream().map(Board::getId).toList();
             boardRepository.findListsWithCardsByBoardIds(boardIds);
         }
 
         return boards.stream()
-                .map(BoardMapper::toDTOWithDetails)
-                .collect(Collectors.toList());
+                .map(BoardDTO::fromWithDetails)
+                .toList();
     }
 
     @Cacheable(value = "boards", key = "#id")
@@ -66,21 +66,21 @@ public class BoardService {
             boardRepository.findCardsWithLabelsByBoardId(id);
         }
 
-        return BoardMapper.toDTOWithDetails(board);
+        return BoardDTO.fromWithDetails(board);
     }
 
     @CacheEvict(value = "boards", allEntries = true)
     @Transactional
     public BoardDTO createBoard(CreateBoardRequest request, Long ownerId) {
-        log.info("Creating new board: {} for user: {}", request.getName(), ownerId);
+        log.info("Creating new board: {} for user: {}", request.name(), ownerId);
 
         User owner = userRepository.findById(ownerId)
                 .orElseThrow(() -> new ResourceNotFoundException("User", "id", ownerId));
 
         Board board = Board.builder()
-                .name(request.getName())
-                .description(request.getDescription())
-                .color(request.getColor() != null ? request.getColor() : "#3498db")
+                .name(request.name())
+                .description(request.description())
+                .color(request.color() != null ? request.color() : "#3498db")
                 .owner(owner)
                 .archived(false)
                 .build();
@@ -105,7 +105,7 @@ public class BoardService {
                 .createdByUsername(owner.getUsername())
                 .build());
 
-        return BoardMapper.toDTO(board);
+        return BoardDTO.from(board);
     }
 
     @CacheEvict(value = "boards", allEntries = true)
@@ -116,14 +116,14 @@ public class BoardService {
         Board board = boardRepository.findByIdAndArchivedFalse(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Board", "id", id));
 
-        board.setName(request.getName());
-        board.setDescription(request.getDescription());
-        if (request.getColor() != null) {
-            board.setColor(request.getColor());
+        board.setName(request.name());
+        board.setDescription(request.description());
+        if (request.color() != null) {
+            board.setColor(request.color());
         }
 
-        if (request.getOwnerId() != null) {
-            User owner = userRepository.findById(request.getOwnerId()).orElse(null);
+        if (request.ownerId() != null) {
+            User owner = userRepository.findById(request.ownerId()).orElse(null);
             board.setOwner(owner);
         }
 
@@ -138,7 +138,7 @@ public class BoardService {
                 .detail("board_name", board.getName())
                 .build());
 
-        return BoardMapper.toDTO(board);
+        return BoardDTO.from(board);
     }
 
     @CacheEvict(value = "boards", allEntries = true)

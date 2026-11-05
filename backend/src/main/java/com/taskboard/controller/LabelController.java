@@ -1,7 +1,7 @@
 package com.taskboard.controller;
 
-import com.taskboard.model.dto.CreateLabelRequest;
-import com.taskboard.model.dto.LabelDTO;
+import com.taskboard.model.dto.request.CreateLabelRequest;
+import com.taskboard.model.dto.response.LabelDTO;
 import com.taskboard.security.CurrentUser;
 import com.taskboard.security.UserPrincipal;
 import com.taskboard.service.LabelService;
@@ -52,7 +52,7 @@ public class LabelController {
             @Valid @RequestBody CreateLabelRequest request,
             @CurrentUser UserPrincipal currentUser) {
         log.info("POST /api/v1/boards/{}/labels - User: {} - Creating label: {}",
-                boardId, currentUser.getUsername(), request.getName());
+                boardId, currentUser.getUsername(), request.name());
         LabelDTO label = labelService.createLabel(boardId, request);
         return ResponseEntity.status(HttpStatus.CREATED).body(label);
     }

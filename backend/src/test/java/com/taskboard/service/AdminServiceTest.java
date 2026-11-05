@@ -1,8 +1,8 @@
 package com.taskboard.service;
 
 import com.taskboard.exception.ResourceNotFoundException;
-import com.taskboard.model.dto.RoleAssignmentRequest;
-import com.taskboard.model.dto.UserDTO;
+import com.taskboard.model.dto.request.RoleAssignmentRequest;
+import com.taskboard.model.dto.response.UserDTO;
 import com.taskboard.model.entity.Role;
 import com.taskboard.model.entity.User;
 import com.taskboard.repository.RoleRepository;
@@ -78,8 +78,8 @@ class AdminServiceTest {
         List<UserDTO> result = adminService.getAllUsers();
 
         assertThat(result).hasSize(1);
-        assertThat(result.get(0).getUsername()).isEqualTo("testuser");
-        assertThat(result.get(0).getRoles()).containsExactly("ROLE_USER");
+        assertThat(result.getFirst().username()).isEqualTo("testuser");
+        assertThat(result.getFirst().roles()).containsExactly("ROLE_USER");
     }
 
     @Test
@@ -99,8 +99,8 @@ class AdminServiceTest {
 
         UserDTO result = adminService.getUserById(1L);
 
-        assertThat(result.getId()).isEqualTo(1L);
-        assertThat(result.getEmail()).isEqualTo("test@example.com");
+        assertThat(result.id()).isEqualTo(1L);
+        assertThat(result.email()).isEqualTo("test@example.com");
     }
 
     @Test

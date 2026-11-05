@@ -4,7 +4,6 @@ import com.taskboard.model.entity.ActivityType;
 import com.taskboard.model.entity.Board;
 import com.taskboard.model.entity.User;
 import lombok.Builder;
-import lombok.Getter;
 import lombok.Singular;
 
 import java.util.Map;
@@ -23,22 +22,16 @@ import java.util.Map;
  *         .build());
  * }</pre>
  *
+ * @param user    the acting user, or {@code null} for system-initiated activity
+ * @param details structured metadata, accumulated via {@code .detail(key, value)}
  * @see ActivityLogService#record(ActivityRecord)
  */
-@Getter
 @Builder
-public class ActivityRecord {
-
-    private final Board board;
-
-    /** The acting user, or {@code null} for system-initiated activity. */
-    private final User user;
-
-    private final ActivityType type;
-
-    private final String description;
-
-    /** Structured metadata, accumulated via {@code .detail(key, value)}. */
-    @Singular("detail")
-    private final Map<String, Object> details;
+public record ActivityRecord(
+        Board board,
+        User user,
+        ActivityType type,
+        String description,
+        @Singular("detail") Map<String, Object> details
+) {
 }

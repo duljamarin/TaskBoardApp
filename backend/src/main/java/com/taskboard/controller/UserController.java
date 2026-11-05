@@ -3,19 +3,16 @@ package com.taskboard.controller;
 import com.taskboard.repository.UserRepository;
 import com.taskboard.security.CurrentUser;
 import com.taskboard.security.UserPrincipal;
-import lombok.AllArgsConstructor;
-import lombok.Data;
-import lombok.NoArgsConstructor;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.GrantedAuthority;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
-import java.util.stream.Collectors;
 
 /**
  * REST Controller for user profile and authentication testing.
@@ -36,7 +33,7 @@ public class UserController {
         List<UserSummary> users = userRepository.findAll().stream()
                 .filter(u -> Boolean.TRUE.equals(u.getActive()))
                 .map(u -> new UserSummary(u.getId(), u.getUsername(), u.getFullName()))
-                .collect(Collectors.toList());
+                .toList();
         return ResponseEntity.ok(users);
     }
 
@@ -51,12 +48,12 @@ public class UserController {
         log.info("Fetching profile for user: {}", currentUser.getUsername());
 
         UserProfileResponse response = new UserProfileResponse(
-                currentUser.getId(),
+                currentUser.id(),
                 currentUser.getUsername(),
-                currentUser.getEmail(),
+                currentUser.email(),
                 currentUser.getAuthorities().stream()
-                        .map(authority -> authority.getAuthority())
-                        .collect(Collectors.toList())
+                        .map(GrantedAuthority::getAuthority)
+                        .toList()
         );
 
         return ResponseEntity.ok(response);
@@ -76,25 +73,12 @@ public class UserController {
     }
 
     /**
-     * DTO for user profile response.
+     * Response for the current user's own profile.
      */
-    @Data
-    @NoArgsConstructor
-    @AllArgsConstructor
-    private static class UserProfileResponse {
-        private Long id;
-        private String username;
-        private String email;
-        private java.util.List<String> roles;
-    }
+    private record UserProfileResponse(Long id, String username, String email, List<String> roles) {}
 
-    @Data
-    @NoArgsConstructor
-    @AllArgsConstructor
-    public static class UserSummary {
-        private Long id;
-        private String username;
-        private String fullName;
-    }
+    /**
+     * Minimal user view for assignment dropdowns.
+     */
+    public record UserSummary(Long id, String username, String fullName) {}
 }
-

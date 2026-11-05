@@ -1,29 +1,30 @@
 package com.taskboard.security;
 
 import com.taskboard.model.entity.User;
-import lombok.AllArgsConstructor;
-import lombok.Data;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.userdetails.UserDetails;
 
 import java.util.Collection;
-import java.util.stream.Collectors;
+import java.util.List;
 
 /**
  * UserPrincipal implementing UserDetails for Spring Security.
  * Represents an authenticated user with authorities.
+ *
+ * <p>A record rather than a bean: the principal sitting in the security context must not be
+ * mutable. {@code isAccountNonExpired}, {@code isAccountNonLocked} and
+ * {@code isCredentialsNonExpired} are inherited from {@link UserDetails}, which defaults them all
+ * to {@code true}.
  */
-@Data
-@AllArgsConstructor
-public class UserPrincipal implements UserDetails {
-
-    private Long id;
-    private String username;
-    private String email;
-    private String password;
-    private Boolean active;
-    private Collection<? extends GrantedAuthority> authorities;
+public record UserPrincipal(
+        Long id,
+        String username,
+        String email,
+        String password,
+        Boolean active,
+        Collection<? extends GrantedAuthority> authorities
+) implements UserDetails {
 
     /**
      * Create UserPrincipal from User entity.
@@ -32,9 +33,9 @@ public class UserPrincipal implements UserDetails {
      * @return UserPrincipal instance
      */
     public static UserPrincipal create(User user) {
-        Collection<GrantedAuthority> authorities = user.getRoles().stream()
-                .map(role -> new SimpleGrantedAuthority(role.getName().name()))
-                .collect(Collectors.toList());
+        List<GrantedAuthority> authorities = user.getRoles().stream()
+                .map(role -> (GrantedAuthority) new SimpleGrantedAuthority(role.getName().name()))
+                .toList();
 
         return new UserPrincipal(
                 user.getId(),
@@ -62,23 +63,7 @@ public class UserPrincipal implements UserDetails {
     }
 
     @Override
-    public boolean isAccountNonExpired() {
-        return true;
-    }
-
-    @Override
-    public boolean isAccountNonLocked() {
-        return true;
-    }
-
-    @Override
-    public boolean isCredentialsNonExpired() {
-        return true;
-    }
-
-    @Override
     public boolean isEnabled() {
         return active != null && active;
     }
 }
-

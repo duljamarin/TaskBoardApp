@@ -59,9 +59,9 @@ public class JwtTokenProvider {
                 .collect(Collectors.joining(","));
 
         return Jwts.builder()
-                .subject(Long.toString(userPrincipal.getId()))
+                .subject(Long.toString(userPrincipal.id()))
                 .claim("username", userPrincipal.getUsername())
-                .claim("email", userPrincipal.getEmail())
+                .claim("email", userPrincipal.email())
                 .claim("roles", roles)
                 .issuedAt(now)
                 .expiration(expiryDate)
@@ -82,7 +82,7 @@ public class JwtTokenProvider {
         Date expiryDate = new Date(now.getTime() + refreshExpirationMs);
 
         return Jwts.builder()
-                .subject(Long.toString(userPrincipal.getId()))
+                .subject(Long.toString(userPrincipal.id()))
                 .issuedAt(now)
                 .expiration(expiryDate)
                 .signWith(secretKey)

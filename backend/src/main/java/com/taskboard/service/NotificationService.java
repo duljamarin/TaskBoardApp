@@ -1,6 +1,6 @@
 package com.taskboard.service;
 
-import com.taskboard.model.dto.NotificationDTO;
+import com.taskboard.model.dto.response.NotificationDTO;
 import com.taskboard.model.entity.Notification;
 import com.taskboard.model.entity.NotificationType;
 import com.taskboard.model.entity.User;
@@ -16,7 +16,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
-import java.util.stream.Collectors;
 
 @Slf4j
 @Service
@@ -43,7 +42,7 @@ public class NotificationService {
                 .build();
 
         notification = notificationRepository.save(notification);
-        NotificationDTO dto = toDTO(notification);
+        NotificationDTO dto = NotificationDTO.from(notification);
 
         // Push real-time notification via WebSocket to user-specific topic
         messagingTemplate.convertAndSend(
@@ -56,15 +55,15 @@ public class NotificationService {
     @Transactional(readOnly = true)
     public Page<NotificationDTO> getNotifications(Long userId, Pageable pageable) {
         return notificationRepository.findByUserIdOrderByCreatedAtDesc(userId, pageable)
-                .map(this::toDTO);
+                .map(NotificationDTO::from);
     }
 
     @Transactional(readOnly = true)
     public List<NotificationDTO> getUnreadNotifications(Long userId) {
         return notificationRepository.findByUserIdAndReadFalseOrderByCreatedAtDesc(userId)
                 .stream()
-                .map(this::toDTO)
-                .collect(Collectors.toList());
+                .map(NotificationDTO::from)
+                .toList();
     }
 
     @Transactional(readOnly = true)
@@ -83,7 +82,7 @@ public class NotificationService {
 
         notification.setRead(true);
         notification = notificationRepository.save(notification);
-        return toDTO(notification);
+        return NotificationDTO.from(notification);
     }
 
     @Transactional
@@ -91,16 +90,4 @@ public class NotificationService {
         return notificationRepository.markAllAsReadByUserId(userId);
     }
 
-    private NotificationDTO toDTO(Notification notification) {
-        return NotificationDTO.builder()
-                .id(notification.getId())
-                .type(notification.getType().name())
-                .title(notification.getTitle())
-                .message(notification.getMessage())
-                .referenceId(notification.getReferenceId())
-                .referenceType(notification.getReferenceType())
-                .read(notification.getRead())
-                .createdAt(notification.getCreatedAt())
-                .build();
-    }
 }

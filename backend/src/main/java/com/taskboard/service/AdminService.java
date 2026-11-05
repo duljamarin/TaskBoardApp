@@ -1,8 +1,8 @@
 package com.taskboard.service;
 
 import com.taskboard.exception.ResourceNotFoundException;
-import com.taskboard.model.dto.RoleAssignmentRequest;
-import com.taskboard.model.dto.UserDTO;
+import com.taskboard.model.dto.request.RoleAssignmentRequest;
+import com.taskboard.model.dto.response.UserDTO;
 import com.taskboard.model.entity.Role;
 import com.taskboard.model.entity.User;
 import com.taskboard.repository.RoleRepository;
@@ -27,7 +27,7 @@ public class AdminService {
     public List<UserDTO> getAllUsers() {
         log.info("Admin: Fetching all users");
         return userRepository.findAll().stream()
-                .map(this::toUserDTO)
+                .map(UserDTO::from)
                 .toList();
     }
 
@@ -36,30 +36,30 @@ public class AdminService {
         log.info("Admin: Fetching user with id: {}", userId);
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new ResourceNotFoundException("User", "id", userId));
-        return toUserDTO(user);
+        return UserDTO.from(user);
     }
 
     @Transactional
     public UserDTO assignRole(Long userId, RoleAssignmentRequest request) {
-        log.info("Admin: Assigning role {} to user {}", request.getRoleName(), userId);
+        log.info("Admin: Assigning role {} to user {}", request.roleName(), userId);
 
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new ResourceNotFoundException("User", "id", userId));
 
-        Role.RoleName roleName = parseRoleName(request.getRoleName());
+        Role.RoleName roleName = parseRoleName(request.roleName());
         Role role = roleRepository.findByName(roleName)
                 .orElseThrow(() -> new ResourceNotFoundException("Role not found: " + roleName));
 
         if (user.getRoles().contains(role)) {
             log.info("User {} already has role {}", userId, roleName);
-            return toUserDTO(user);
+            return UserDTO.from(user);
         }
 
         user.getRoles().add(role);
         userRepository.save(user);
 
         log.info("Role {} assigned to user {} successfully", roleName, userId);
-        return toUserDTO(user);
+        return UserDTO.from(user);
     }
 
     @Transactional
@@ -81,7 +81,7 @@ public class AdminService {
         userRepository.save(user);
 
         log.info("Role {} removed from user {} successfully", roleEnum, userId);
-        return toUserDTO(user);
+        return UserDTO.from(user);
     }
 
     @Transactional
@@ -95,7 +95,7 @@ public class AdminService {
         userRepository.save(user);
 
         log.info("User {} active status set to {}", userId, user.getActive());
-        return toUserDTO(user);
+        return UserDTO.from(user);
     }
 
     @Transactional(readOnly = true)
@@ -108,20 +108,6 @@ public class AdminService {
                 .toList();
     }
 
-    private UserDTO toUserDTO(User user) {
-        return UserDTO.builder()
-                .id(user.getId())
-                .username(user.getUsername())
-                .email(user.getEmail())
-                .fullName(user.getFullName())
-                .active(user.getActive())
-                .roles(user.getRoles().stream()
-                        .map(role -> role.getName().name())
-                        .toList())
-                .createdAt(user.getCreatedAt())
-                .updatedAt(user.getUpdatedAt())
-                .build();
-    }
 
     private Role.RoleName parseRoleName(String name) {
         String normalized = name.toUpperCase().trim();

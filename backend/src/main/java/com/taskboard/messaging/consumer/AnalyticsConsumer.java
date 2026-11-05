@@ -3,6 +3,8 @@ package com.taskboard.messaging.consumer;
 import com.taskboard.model.event.BoardCreatedEvent;
 import com.taskboard.model.event.CardCreatedEvent;
 import com.taskboard.model.event.CardMovedEvent;
+import com.taskboard.model.event.CommentAddedEvent;
+import com.taskboard.model.event.DomainEvent;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.amqp.core.Message;
@@ -28,45 +30,51 @@ public class AnalyticsConsumer {
 
     @RabbitListener(queues = "${taskboard.rabbitmq.queue.analytics:taskboard.analytics}")
     public void handleEvent(Message message) {
-        Object event = messageConverter.fromMessage(message);
+        Object payload = messageConverter.fromMessage(message);
+        if (!(payload instanceof DomainEvent event)) {
+            log.warn("Unrecognized payload in analytics queue: {}", payload.getClass().getName());
+            return;
+        }
+
         log.debug("Analytics consumer received: {}", event.getClass().getSimpleName());
 
         switch (event) {
             case CardMovedEvent e -> handleCardMoved(e);
             case CardCreatedEvent e -> handleCardCreated(e);
             case BoardCreatedEvent e -> handleBoardCreated(e);
-            default -> log.warn("Unrecognized event type in analytics queue: {}", event.getClass().getName());
+            // Comments are not bound to the analytics queue; ignore if that ever changes.
+            case CommentAddedEvent e -> log.debug("Ignoring comment event {} in analytics", e.commentId());
         }
     }
 
     private void handleCardMoved(CardMovedEvent event) {
         incrementMetric("cards_moved_total");
-        incrementMetric("cards_moved_board_" + event.getBoardId());
-        if (event.getMovedByUserId() != null) {
-            incrementMetric("cards_moved_by_user_" + event.getMovedByUserId());
+        incrementMetric("cards_moved_board_" + event.boardId());
+        if (event.movedByUserId() != null) {
+            incrementMetric("cards_moved_by_user_" + event.movedByUserId());
         }
         log.info("Analytics: Card move {} -> {} (total: {})",
-                event.getFromListName(), event.getToListName(), getMetric("cards_moved_total"));
+                event.fromListName(), event.toListName(), getMetric("cards_moved_total"));
     }
 
     private void handleCardCreated(CardCreatedEvent event) {
         incrementMetric("cards_created_total");
-        incrementMetric("cards_created_board_" + event.getBoardId());
-        incrementMetric("cards_created_priority_" + event.getPriority().name().toLowerCase());
-        if (event.getCreatedByUserId() != null) {
-            incrementMetric("cards_created_by_user_" + event.getCreatedByUserId());
+        incrementMetric("cards_created_board_" + event.boardId());
+        incrementMetric("cards_created_priority_" + event.priority().name().toLowerCase());
+        if (event.createdByUserId() != null) {
+            incrementMetric("cards_created_by_user_" + event.createdByUserId());
         }
         log.info("Analytics: Card created '{}' (total: {})",
-                event.getCardTitle(), getMetric("cards_created_total"));
+                event.cardTitle(), getMetric("cards_created_total"));
     }
 
     private void handleBoardCreated(BoardCreatedEvent event) {
         incrementMetric("boards_created_total");
-        if (event.getCreatedByUserId() != null) {
-            incrementMetric("boards_created_by_user_" + event.getCreatedByUserId());
+        if (event.createdByUserId() != null) {
+            incrementMetric("boards_created_by_user_" + event.createdByUserId());
         }
         log.info("Analytics: Board created '{}' (total: {})",
-                event.getBoardName(), getMetric("boards_created_total"));
+                event.boardName(), getMetric("boards_created_total"));
     }
 
     private void incrementMetric(String metricName) {

@@ -1,8 +1,8 @@
 package com.taskboard.service;
 
 import com.taskboard.exception.ResourceNotFoundException;
-import com.taskboard.model.dto.CommentDTO;
-import com.taskboard.model.dto.CreateCommentRequest;
+import com.taskboard.model.dto.request.CreateCommentRequest;
+import com.taskboard.model.dto.response.CommentDTO;
 import com.taskboard.model.entity.ActivityType;
 import com.taskboard.model.entity.Card;
 import com.taskboard.model.entity.Comment;
@@ -13,6 +13,7 @@ import com.taskboard.repository.UserRepository;
 import com.taskboard.service.event.CommentAddedAppEvent;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.cache.Cache;
 import org.springframework.cache.CacheManager;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.cache.annotation.Cacheable;
@@ -22,18 +23,22 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
-import java.util.stream.Collectors;
 
 /**
  * Service for card comment operations.
  *
- * Cache strategy: Comments are cached under "comments::{cardId}" independently of boards.
+ * <p>Cache strategy: comments are cached under "comments::{cardId}" independently of boards.
  * Adding, editing or deleting a comment evicts ONLY "comments::{cardId}".
  */
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class CommentService {
+
+    private static final String COMMENTS_CACHE = "comments";
+
+    /** How much of a comment is carried in the notification preview. */
+    private static final int PREVIEW_LENGTH = 100;
 
     private final CommentRepository commentRepository;
     private final CardRepository cardRepository;
@@ -42,7 +47,7 @@ public class CommentService {
     private final ApplicationEventPublisher eventPublisher;
     private final CacheManager cacheManager;
 
-    @Cacheable(value = "comments", key = "#cardId")
+    @Cacheable(value = COMMENTS_CACHE, key = "#cardId")
     @Transactional(readOnly = true)
     public List<CommentDTO> getCommentsByCardId(Long cardId) {
         log.debug("Fetching comments for card {} from database", cardId);
@@ -51,11 +56,11 @@ public class CommentService {
         }
         return commentRepository.findByCardIdWithAuthor(cardId)
                 .stream()
-                .map(this::toDTO)
-                .collect(Collectors.toList());
+                .map(CommentDTO::from)
+                .toList();
     }
 
-    @CacheEvict(value = "comments", key = "#cardId")
+    @CacheEvict(value = COMMENTS_CACHE, key = "#cardId")
     @Transactional
     public CommentDTO addComment(Long cardId, CreateCommentRequest request, Long authorId) {
         log.info("Adding comment to card {} by user {}", cardId, authorId);
@@ -67,7 +72,7 @@ public class CommentService {
         Comment comment = Comment.builder()
                 .card(card)
                 .author(author)
-                .content(request.getContent())
+                .content(request.content())
                 .build();
         comment = commentRepository.save(comment);
         log.info("Created comment {} on card '{}'", comment.getId(), card.getTitle());
@@ -76,17 +81,13 @@ public class CommentService {
                 .board(card.getBoard())
                 .user(author)
                 .type(ActivityType.COMMENT_ADDED)
-                .description(String.format("'%s' commented on card '%s'",
+                .description("'%s' commented on card '%s'".formatted(
                         author.getUsername(), card.getTitle()))
                 .detail("comment_id", comment.getId())
                 .detail("author", author.getUsername())
                 .build());
 
-        String preview = comment.getContent().length() > 100
-                ? comment.getContent().substring(0, 100) + "..."
-                : comment.getContent();
-
-        CommentDTO commentDTO = toDTO(comment);
+        CommentDTO commentDTO = CommentDTO.from(comment);
         eventPublisher.publishEvent(CommentAddedAppEvent.builder()
                 .commentId(comment.getId())
                 .cardId(card.getId())
@@ -95,7 +96,7 @@ public class CommentService {
                 .boardName(card.getBoard().getName())
                 .authorId(author.getId())
                 .authorUsername(author.getUsername())
-                .contentPreview(preview)
+                .contentPreview(preview(comment.getContent()))
                 .commentDTO(commentDTO)
                 .build());
 
@@ -107,12 +108,12 @@ public class CommentService {
         Comment comment = findCommentOrThrow(commentId);
         requireAuthor(comment, requestingUserId);
         Long cardId = comment.getCard().getId();
-        comment.setContent(request.getContent());
+        comment.setContent(request.content());
         comment.setEdited(true);
         comment = commentRepository.save(comment);
-        evictCommentsCache(cardId);
-        log.info("Updated comment {} on card {}", commentId, comment.getCard().getId());
-        return toDTO(comment);
+        evictComments(cardId);
+        log.info("Updated comment {} on card {}", commentId, cardId);
+        return CommentDTO.from(comment);
     }
 
     @Transactional
@@ -125,12 +126,29 @@ public class CommentService {
         }
         Long cardId = comment.getCard().getId();
         commentRepository.delete(comment);
-        evictCommentsCache(cardId);
+        evictComments(cardId);
         log.info("Deleted comment {} on card {}", commentId, cardId);
     }
 
-    @CacheEvict(value = "comments", key = "#cardId")
-    public void evictCommentsCache(Long cardId) { /* Spring AOP handles eviction */ }
+    /**
+     * Drop a card's cached comment thread.
+     *
+     * <p>Done through the {@link CacheManager} rather than an {@code @CacheEvict} method, because
+     * these call sites are inside the bean: a self-invocation never passes through the caching
+     * proxy, so the annotation would never fire.
+     */
+    private void evictComments(Long cardId) {
+        Cache cache = cacheManager.getCache(COMMENTS_CACHE);
+        if (cache != null) {
+            cache.evictIfPresent(cardId);
+        }
+    }
+
+    private static String preview(String content) {
+        return content.length() > PREVIEW_LENGTH
+                ? content.substring(0, PREVIEW_LENGTH) + "..."
+                : content;
+    }
 
     private Comment findCommentOrThrow(Long commentId) {
         return commentRepository.findById(commentId)
@@ -141,19 +159,5 @@ public class CommentService {
         if (comment.getAuthor() == null || !comment.getAuthor().getId().equals(userId)) {
             throw new AccessDeniedException("You can only edit your own comments");
         }
-    }
-
-    private CommentDTO toDTO(Comment comment) {
-        return CommentDTO.builder()
-                .id(comment.getId())
-                .cardId(comment.getCard().getId())
-                .authorId(comment.getAuthor() != null ? comment.getAuthor().getId() : null)
-                .authorUsername(comment.getAuthor() != null ? comment.getAuthor().getUsername() : null)
-                .authorFullName(comment.getAuthor() != null ? comment.getAuthor().getFullName() : null)
-                .content(comment.getContent())
-                .edited(comment.getEdited())
-                .createdAt(comment.getCreatedAt())
-                .updatedAt(comment.getUpdatedAt())
-                .build();
     }
 }

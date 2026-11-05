@@ -1,14 +1,14 @@
 package com.taskboard.service;
 
 import com.taskboard.exception.ResourceNotFoundException;
-import com.taskboard.model.dto.BoardDTO;
-import com.taskboard.service.event.BoardCreatedAppEvent;
-import com.taskboard.model.dto.CreateBoardRequest;
+import com.taskboard.model.dto.request.CreateBoardRequest;
+import com.taskboard.model.dto.response.BoardDTO;
 import com.taskboard.model.entity.Board;
 import com.taskboard.model.entity.User;
 import com.taskboard.repository.BoardMemberRepository;
 import com.taskboard.repository.BoardRepository;
 import com.taskboard.repository.UserRepository;
+import com.taskboard.service.event.BoardCreatedAppEvent;
 import org.springframework.context.ApplicationEventPublisher;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -18,7 +18,6 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.time.LocalDateTime;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 
@@ -75,25 +74,25 @@ class BoardServiceTest {
 
     @Test
     void getAllBoards_AsAdmin_ShouldReturnAllNonArchivedBoards() {
-        List<Board> boards = Arrays.asList(testBoard);
+        List<Board> boards = List.of(testBoard);
         when(boardRepository.findAllByArchivedFalseWithLists()).thenReturn(boards);
 
         List<BoardDTO> result = boardService.getAllBoards(1L, true);
 
         assertThat(result).hasSize(1);
-        assertThat(result.get(0).getName()).isEqualTo("Test Board");
+        assertThat(result.getFirst().name()).isEqualTo("Test Board");
         verify(boardRepository).findAllByArchivedFalseWithLists();
     }
 
     @Test
     void getAllBoards_AsRegularUser_ShouldReturnOnlyMemberBoards() {
-        List<Board> boards = Arrays.asList(testBoard);
+        List<Board> boards = List.of(testBoard);
         when(boardRepository.findByMemberUserIdAndArchivedFalseWithLists(1L)).thenReturn(boards);
 
         List<BoardDTO> result = boardService.getAllBoards(1L, false);
 
         assertThat(result).hasSize(1);
-        assertThat(result.get(0).getName()).isEqualTo("Test Board");
+        assertThat(result.getFirst().name()).isEqualTo("Test Board");
         verify(boardRepository).findByMemberUserIdAndArchivedFalseWithLists(1L);
         verify(boardRepository, never()).findAllByArchivedFalseWithLists();
     }
@@ -105,7 +104,7 @@ class BoardServiceTest {
         BoardDTO result = boardService.getBoardById(1L);
 
         assertThat(result).isNotNull();
-        assertThat(result.getName()).isEqualTo("Test Board");
+        assertThat(result.name()).isEqualTo("Test Board");
     }
 
     @Test

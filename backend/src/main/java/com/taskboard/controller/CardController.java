@@ -1,9 +1,9 @@
 package com.taskboard.controller;
 
-import com.taskboard.model.dto.CardDTO;
-import com.taskboard.model.dto.CardMoveDTO;
-import com.taskboard.model.dto.CreateCardRequest;
-import com.taskboard.model.dto.UpdateCardRequest;
+import com.taskboard.model.dto.request.CardMoveDTO;
+import com.taskboard.model.dto.request.CreateCardRequest;
+import com.taskboard.model.dto.request.UpdateCardRequest;
+import com.taskboard.model.dto.response.CardDTO;
 import com.taskboard.security.CurrentUser;
 import com.taskboard.security.UserPrincipal;
 import com.taskboard.service.CardService;
@@ -60,13 +60,13 @@ public class CardController {
      * Requires modification access to the list's board.
      */
     @PostMapping
-    @PreAuthorize("@authorizationService.canModifyList(#request.listId)")
+    @PreAuthorize("@authorizationService.canModifyList(#request.listId())")
     public ResponseEntity<CardDTO> createCard(
             @Valid @RequestBody CreateCardRequest request,
             @CurrentUser UserPrincipal currentUser) {
         log.info("POST /api/v1/cards - User: {} - Creating card: {} in list: {}",
-                currentUser.getUsername(), request.getTitle(), request.getListId());
-        CardDTO card = cardService.createCard(request, currentUser.getId());
+                currentUser.getUsername(), request.title(), request.listId());
+        CardDTO card = cardService.createCard(request, currentUser.id());
         return ResponseEntity.status(HttpStatus.CREATED).body(card);
     }
 
@@ -96,8 +96,8 @@ public class CardController {
             @Valid @RequestBody CardMoveDTO moveDTO,
             @CurrentUser UserPrincipal currentUser) {
         log.info("POST /api/v1/cards/{}/move - User: {} - Moving card to list: {} position: {}",
-                id, currentUser.getUsername(), moveDTO.getNewListId(), moveDTO.getNewPosition());
-        CardDTO card = cardService.moveCard(id, moveDTO, currentUser.getId());
+                id, currentUser.getUsername(), moveDTO.newListId(), moveDTO.newPosition());
+        CardDTO card = cardService.moveCard(id, moveDTO, currentUser.id());
         return ResponseEntity.ok(card);
     }
 

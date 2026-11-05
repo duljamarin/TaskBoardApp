@@ -1,6 +1,6 @@
 package com.taskboard.controller;
 
-import com.taskboard.model.dto.CardMoveDTO;
+import com.taskboard.model.dto.request.CardMoveDTO;
 import com.taskboard.security.AuthorizationService;
 import com.taskboard.security.UserPrincipal;
 import lombok.RequiredArgsConstructor;
@@ -15,7 +15,6 @@ import org.springframework.stereotype.Controller;
 
 import java.security.Principal;
 import java.time.LocalDateTime;
-import java.util.HashMap;
 import java.util.Map;
 
 /**
@@ -47,18 +46,16 @@ public class WebSocketController {
         authorizationService.requireBoardAccess(boardId, user);
 
         log.info("WebSocket: Card move received for board {} from user {} - newListId: {}, newPosition: {}",
-                boardId, user.getUsername(), moveDTO.getNewListId(), moveDTO.getNewPosition());
+                boardId, user.getUsername(), moveDTO.newListId(), moveDTO.newPosition());
 
-        Map<String, Object> response = new HashMap<>();
-        response.put("type", "CARD_MOVE_BROADCAST");
-        response.put("boardId", boardId);
-        response.put("newListId", moveDTO.getNewListId());
-        response.put("newPosition", moveDTO.getNewPosition());
-        response.put("userId", user.getId());
-        response.put("username", user.getUsername());
-        response.put("timestamp", LocalDateTime.now());
-
-        return response;
+        return Map.of(
+                "type", "CARD_MOVE_BROADCAST",
+                "boardId", boardId,
+                "newListId", moveDTO.newListId(),
+                "newPosition", moveDTO.newPosition(),
+                "userId", user.id(),
+                "username", user.getUsername(),
+                "timestamp", LocalDateTime.now());
     }
 
     /**
@@ -76,15 +73,13 @@ public class WebSocketController {
 
         log.info("WebSocket: User {} subscribed to board {}", user.getUsername(), boardId);
 
-        Map<String, Object> response = new HashMap<>();
-        response.put("type", "SUBSCRIPTION_ACK");
-        response.put("boardId", boardId);
-        response.put("message", "Successfully subscribed to board updates");
-        response.put("userId", user.getId());
-        response.put("username", user.getUsername());
-        response.put("timestamp", LocalDateTime.now());
-
-        return response;
+        return Map.of(
+                "type", "SUBSCRIPTION_ACK",
+                "boardId", boardId,
+                "message", "Successfully subscribed to board updates",
+                "userId", user.id(),
+                "username", user.getUsername(),
+                "timestamp", LocalDateTime.now());
     }
 
     /**

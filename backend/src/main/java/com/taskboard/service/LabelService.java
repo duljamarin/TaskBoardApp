@@ -1,9 +1,8 @@
 package com.taskboard.service;
 
 import com.taskboard.exception.ResourceNotFoundException;
-import com.taskboard.model.dto.CreateLabelRequest;
-import com.taskboard.model.dto.LabelDTO;
-import com.taskboard.model.dto.LabelMapper;
+import com.taskboard.model.dto.request.CreateLabelRequest;
+import com.taskboard.model.dto.response.LabelDTO;
 import com.taskboard.model.entity.Board;
 import com.taskboard.model.entity.Card;
 import com.taskboard.model.entity.Label;
@@ -17,7 +16,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
-import java.util.stream.Collectors;
 
 /**
  * Service for label operations.
@@ -42,8 +40,8 @@ public class LabelService {
             throw new ResourceNotFoundException("Board", "id", boardId);
         }
         return labelRepository.findByBoardIdOrderByNameAsc(boardId).stream()
-                .map(LabelMapper::toDTO)
-                .collect(Collectors.toList());
+                .map(LabelDTO::from)
+                .toList();
     }
 
     /**
@@ -52,24 +50,24 @@ public class LabelService {
     @CacheEvict(value = "boards", allEntries = true)
     @Transactional
     public LabelDTO createLabel(Long boardId, CreateLabelRequest request) {
-        log.info("Creating label '{}' for board: {}", request.getName(), boardId);
+        log.info("Creating label '{}' for board: {}", request.name(), boardId);
 
         Board board = boardRepository.findByIdAndArchivedFalse(boardId)
                 .orElseThrow(() -> new ResourceNotFoundException("Board", "id", boardId));
 
-        if (labelRepository.existsByBoardIdAndName(boardId, request.getName())) {
-            throw new IllegalArgumentException("A label with name '" + request.getName() + "' already exists in this board");
+        if (labelRepository.existsByBoardIdAndName(boardId, request.name())) {
+            throw new IllegalArgumentException("A label with name '" + request.name() + "' already exists in this board");
         }
 
         Label label = Label.builder()
-                .name(request.getName())
-                .color(request.getColor() != null ? request.getColor() : "#3498db")
+                .name(request.name())
+                .color(request.color() != null ? request.color() : "#3498db")
                 .board(board)
                 .build();
 
         label = labelRepository.save(label);
         log.info("Created label with id: {}", label.getId());
-        return LabelMapper.toDTO(label);
+        return LabelDTO.from(label);
     }
 
     /**
@@ -84,19 +82,19 @@ public class LabelService {
                 .orElseThrow(() -> new ResourceNotFoundException("Label", "id", labelId));
 
         // Check uniqueness if name changed
-        if (!label.getName().equals(request.getName())
-                && labelRepository.existsByBoardIdAndName(label.getBoard().getId(), request.getName())) {
-            throw new IllegalArgumentException("A label with name '" + request.getName() + "' already exists in this board");
+        if (!label.getName().equals(request.name())
+                && labelRepository.existsByBoardIdAndName(label.getBoard().getId(), request.name())) {
+            throw new IllegalArgumentException("A label with name '" + request.name() + "' already exists in this board");
         }
 
-        label.setName(request.getName());
-        if (request.getColor() != null) {
-            label.setColor(request.getColor());
+        label.setName(request.name());
+        if (request.color() != null) {
+            label.setColor(request.color());
         }
 
         label = labelRepository.save(label);
         log.info("Updated label: {}", label.getName());
-        return LabelMapper.toDTO(label);
+        return LabelDTO.from(label);
     }
 
     /**
@@ -166,8 +164,8 @@ public class LabelService {
                 .orElseThrow(() -> new ResourceNotFoundException("Card", "id", cardId));
 
         return card.getLabels().stream()
-                .map(LabelMapper::toDTO)
-                .collect(Collectors.toList());
+                .map(LabelDTO::from)
+                .toList();
     }
 
 }

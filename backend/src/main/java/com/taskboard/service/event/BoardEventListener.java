@@ -1,10 +1,6 @@
 package com.taskboard.service.event;
 
 import com.taskboard.messaging.producer.EventPublisher;
-import com.taskboard.model.event.BoardCreatedEvent;
-import com.taskboard.model.event.CardCreatedEvent;
-import com.taskboard.model.event.CardMovedEvent;
-import com.taskboard.model.event.CommentAddedEvent;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
@@ -20,7 +16,11 @@ import java.util.Map;
  * Replaces the scattered TransactionHooks.afterCommit() calls and direct SimpMessagingTemplate
  * injections across services.
  *
- * All methods use @TransactionalEventListener which defaults to AFTER_COMMIT phase.
+ * <p>Each event translates itself into its integration event via
+ * {@link IntegrationEventSource#toDomainEvent()}, so this class only decides <em>where</em> each
+ * event goes, not how to copy it.
+ *
+ * <p>All methods use @TransactionalEventListener which defaults to AFTER_COMMIT phase.
  */
 @Slf4j
 @Component
@@ -32,99 +32,45 @@ public class BoardEventListener {
 
     @TransactionalEventListener
     public void onCardCreated(CardCreatedAppEvent event) {
-        // RabbitMQ
-        eventPublisher.publish(CardCreatedEvent.builder()
-                .cardId(event.getCardId())
-                .cardTitle(event.getCardTitle())
-                .boardId(event.getBoardId())
-                .boardName(event.getBoardName())
-                .listId(event.getListId())
-                .listName(event.getListName())
-                .priority(event.getPriority())
-                .dueDate(event.getDueDate())
-                .assignedToUserId(event.getAssignedToUserId())
-                .createdByUserId(event.getCreatedByUserId())
-                .createdByUsername(event.getCreatedByUsername())
-                .timestamp(LocalDateTime.now())
-                .build());
-
-        // WebSocket
-        sendBoardUpdate(event.getBoardId(), "CARD_CREATED", event.getCardDTO());
+        eventPublisher.publish(event.toDomainEvent());
+        sendBoardUpdate(event.boardId(), "CARD_CREATED", event.cardDTO());
     }
 
     @TransactionalEventListener
     public void onCardUpdated(CardUpdatedAppEvent event) {
-        sendBoardUpdate(event.getBoardId(), "CARD_UPDATED", event.getCardDTO());
+        sendBoardUpdate(event.boardId(), "CARD_UPDATED", event.cardDTO());
     }
 
     @TransactionalEventListener
     public void onCardDeleted(CardDeletedAppEvent event) {
-        Map<String, Object> deleteData = new HashMap<>();
-        deleteData.put("cardId", event.getCardId());
-        deleteData.put("listId", event.getListId());
-        sendBoardUpdate(event.getBoardId(), "CARD_DELETED", deleteData);
+        sendBoardUpdate(event.boardId(), "CARD_DELETED", Map.of(
+                "cardId", event.cardId(),
+                "listId", event.listId()));
     }
 
     @TransactionalEventListener
     public void onCardMoved(CardMovedAppEvent event) {
-        // RabbitMQ
-        eventPublisher.publish(CardMovedEvent.builder()
-                .cardId(event.getCardId())
-                .cardTitle(event.getCardTitle())
-                .boardId(event.getBoardId())
-                .boardName(event.getBoardName())
-                .fromListId(event.getFromListId())
-                .fromListName(event.getFromListName())
-                .fromPosition(event.getFromPosition())
-                .toListId(event.getToListId())
-                .toListName(event.getToListName())
-                .toPosition(event.getToPosition())
-                .movedByUserId(event.getMovedByUserId())
-                .movedByUsername(event.getMovedByUsername())
-                .timestamp(LocalDateTime.now())
-                .build());
-
-        // WebSocket
-        Map<String, Object> moveData = new HashMap<>();
-        moveData.put("card", event.getCardDTO());
-        moveData.put("fromListId", event.getFromListId());
-        moveData.put("toListId", event.getToListId());
-        sendBoardUpdate(event.getBoardId(), "CARD_MOVED", moveData);
+        eventPublisher.publish(event.toDomainEvent());
+        sendBoardUpdate(event.boardId(), "CARD_MOVED", Map.of(
+                "card", event.cardDTO(),
+                "fromListId", event.fromListId(),
+                "toListId", event.toListId()));
     }
 
     @TransactionalEventListener
     public void onBoardCreated(BoardCreatedAppEvent event) {
-        eventPublisher.publish(BoardCreatedEvent.builder()
-                .boardId(event.getBoardId())
-                .boardName(event.getBoardName())
-                .description(event.getDescription())
-                .color(event.getColor())
-                .createdByUserId(event.getCreatedByUserId())
-                .createdByUsername(event.getCreatedByUsername())
-                .timestamp(LocalDateTime.now())
-                .build());
+        eventPublisher.publish(event.toDomainEvent());
     }
 
     @TransactionalEventListener
     public void onCommentAdded(CommentAddedAppEvent event) {
-        // RabbitMQ
-        eventPublisher.publish(CommentAddedEvent.builder()
-                .commentId(event.getCommentId())
-                .cardId(event.getCardId())
-                .cardTitle(event.getCardTitle())
-                .boardId(event.getBoardId())
-                .boardName(event.getBoardName())
-                .authorId(event.getAuthorId())
-                .authorUsername(event.getAuthorUsername())
-                .contentPreview(event.getContentPreview())
-                .timestamp(LocalDateTime.now())
-                .build());
+        eventPublisher.publish(event.toDomainEvent());
 
-        // WebSocket — broadcast to both board and card topics
-        Map<String, Object> message = buildMessage("COMMENT_ADDED", event.getCommentDTO());
-        message.put("cardId", event.getCardId());
-        sendToTopic("/topic/board/" + event.getBoardId(), message);
-        sendToTopic("/topic/card/" + event.getCardId(), message);
+        // Broadcast to both the board and the card topic.
+        Map<String, Object> message = buildMessage("COMMENT_ADDED", event.commentDTO());
+        message.put("cardId", event.cardId());
+        sendToTopic("/topic/board/" + event.boardId(), message);
+        sendToTopic("/topic/card/" + event.cardId(), message);
     }
 
     private void sendBoardUpdate(Long boardId, String eventType, Object data) {

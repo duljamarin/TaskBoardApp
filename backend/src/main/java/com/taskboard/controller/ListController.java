@@ -1,7 +1,7 @@
 package com.taskboard.controller;
 
-import com.taskboard.model.dto.CreateListRequest;
-import com.taskboard.model.dto.ListDTO;
+import com.taskboard.model.dto.request.CreateListRequest;
+import com.taskboard.model.dto.response.ListDTO;
 import com.taskboard.security.CurrentUser;
 import com.taskboard.security.UserPrincipal;
 import com.taskboard.service.ListService;
@@ -58,12 +58,12 @@ public class ListController {
      * Requires modification access to the board.
      */
     @PostMapping
-    @PreAuthorize("@authorizationService.canModifyBoard(#request.boardId)")
+    @PreAuthorize("@authorizationService.canModifyBoard(#request.boardId())")
     public ResponseEntity<ListDTO> createList(
             @Valid @RequestBody CreateListRequest request,
             @CurrentUser UserPrincipal currentUser) {
         log.info("POST /api/v1/lists - User: {} - Creating list: {} for board: {}",
-                currentUser.getUsername(), request.getName(), request.getBoardId());
+                currentUser.getUsername(), request.name(), request.boardId());
         ListDTO list = listService.createList(request);
         return ResponseEntity.status(HttpStatus.CREATED).body(list);
     }

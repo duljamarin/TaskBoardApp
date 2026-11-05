@@ -8,7 +8,6 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
-import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
 
@@ -34,13 +33,9 @@ public class AnalyticsController {
     public ResponseEntity<Map<String, Object>> getAllMetrics() {
         log.debug("Fetching all analytics metrics");
 
-        Map<String, Long> metrics = analyticsConsumer.getAllMetrics();
-
-        Map<String, Object> response = new HashMap<>();
-        response.put("metrics", metrics);
-        response.put("timestamp", System.currentTimeMillis());
-
-        return ResponseEntity.ok(response);
+        return ResponseEntity.ok(Map.of(
+                "metrics", analyticsConsumer.getAllMetrics(),
+                "timestamp", System.currentTimeMillis()));
     }
 
     /**
@@ -50,21 +45,17 @@ public class AnalyticsController {
     public ResponseEntity<Map<String, Object>> getOverview() {
         log.debug("Fetching analytics overview");
 
-        Map<String, Object> overview = new HashMap<>();
-
-        overview.put("totalCardsCreated", analyticsConsumer.getMetric("cards_created_total"));
-        overview.put("totalCardsMoved", analyticsConsumer.getMetric("cards_moved_total"));
-        overview.put("totalBoardsCreated", analyticsConsumer.getMetric("boards_created_total"));
-        overview.put("totalListsCreated", listService.countAllLists());
-
         long totalCards = analyticsConsumer.getMetric("cards_created_total");
         long totalMoves = analyticsConsumer.getMetric("cards_moved_total");
         double avgMovesPerCard = totalCards > 0 ? (double) totalMoves / totalCards : 0;
-        overview.put("avgMovesPerCard", Math.round(avgMovesPerCard * 100.0) / 100.0);
 
-        overview.put("timestamp", System.currentTimeMillis());
-
-        return ResponseEntity.ok(overview);
+        return ResponseEntity.ok(Map.of(
+                "totalCardsCreated", totalCards,
+                "totalCardsMoved", totalMoves,
+                "totalBoardsCreated", analyticsConsumer.getMetric("boards_created_total"),
+                "totalListsCreated", listService.countAllLists(),
+                "avgMovesPerCard", Math.round(avgMovesPerCard * 100.0) / 100.0,
+                "timestamp", System.currentTimeMillis()));
     }
 
     /**
@@ -74,20 +65,14 @@ public class AnalyticsController {
     public ResponseEntity<Map<String, Object>> getCardMetrics() {
         log.debug("Fetching card analytics");
 
-        Map<String, Object> cardMetrics = new HashMap<>();
-
-        cardMetrics.put("totalCreated", analyticsConsumer.getMetric("cards_created_total"));
-        cardMetrics.put("totalMoved", analyticsConsumer.getMetric("cards_moved_total"));
-
-        Map<String, Long> priorityDistribution = new HashMap<>();
-        priorityDistribution.put("low", analyticsConsumer.getMetric("cards_created_priority_low"));
-        priorityDistribution.put("medium", analyticsConsumer.getMetric("cards_created_priority_medium"));
-        priorityDistribution.put("high", analyticsConsumer.getMetric("cards_created_priority_high"));
-        cardMetrics.put("priorityDistribution", priorityDistribution);
-
-        cardMetrics.put("timestamp", System.currentTimeMillis());
-
-        return ResponseEntity.ok(cardMetrics);
+        return ResponseEntity.ok(Map.of(
+                "totalCreated", analyticsConsumer.getMetric("cards_created_total"),
+                "totalMoved", analyticsConsumer.getMetric("cards_moved_total"),
+                "priorityDistribution", Map.of(
+                        "low", analyticsConsumer.getMetric("cards_created_priority_low"),
+                        "medium", analyticsConsumer.getMetric("cards_created_priority_medium"),
+                        "high", analyticsConsumer.getMetric("cards_created_priority_high")),
+                "timestamp", System.currentTimeMillis()));
     }
 
     /**
@@ -97,11 +82,9 @@ public class AnalyticsController {
     public ResponseEntity<Map<String, Object>> getBoardMetrics() {
         log.debug("Fetching board analytics");
 
-        Map<String, Object> boardMetrics = new HashMap<>();
-        boardMetrics.put("totalCreated", analyticsConsumer.getMetric("boards_created_total"));
-        boardMetrics.put("timestamp", System.currentTimeMillis());
-
-        return ResponseEntity.ok(boardMetrics);
+        return ResponseEntity.ok(Map.of(
+                "totalCreated", analyticsConsumer.getMetric("boards_created_total"),
+                "timestamp", System.currentTimeMillis()));
     }
 
     /**
@@ -118,11 +101,8 @@ public class AnalyticsController {
             redisTemplate.delete(keys);
         }
 
-        Map<String, String> response = new HashMap<>();
-        response.put("message", "All metrics have been reset");
-        response.put("timestamp", String.valueOf(System.currentTimeMillis()));
-
-        return ResponseEntity.ok(response);
+        return ResponseEntity.ok(Map.of(
+                "message", "All metrics have been reset",
+                "timestamp", String.valueOf(System.currentTimeMillis())));
     }
 }
-

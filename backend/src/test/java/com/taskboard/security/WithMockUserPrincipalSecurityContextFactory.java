@@ -10,7 +10,6 @@ import org.springframework.security.test.context.support.WithSecurityContextFact
 
 import java.util.Arrays;
 import java.util.Collection;
-import java.util.stream.Collectors;
 
 /**
  * Factory that creates a SecurityContext with a UserPrincipal for testing.
@@ -23,8 +22,8 @@ public class WithMockUserPrincipalSecurityContextFactory implements WithSecurity
 
         // Create authorities from roles
         Collection<GrantedAuthority> authorities = Arrays.stream(annotation.roles())
-                .map(role -> new SimpleGrantedAuthority("ROLE_" + role))
-                .collect(Collectors.toList());
+                .map(role -> (GrantedAuthority) new SimpleGrantedAuthority("ROLE_" + role))
+                .toList();
 
         // Create UserPrincipal
         UserPrincipal principal = new UserPrincipal(

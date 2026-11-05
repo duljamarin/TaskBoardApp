@@ -1,8 +1,8 @@
 package com.taskboard.controller;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.taskboard.model.dto.BoardDTO;
-import com.taskboard.model.dto.CreateBoardRequest;
+import com.taskboard.model.dto.request.CreateBoardRequest;
+import com.taskboard.model.dto.response.BoardDTO;
 import com.taskboard.security.AuthorizationService;
 import com.taskboard.security.WithMockUserPrincipal;
 import com.taskboard.service.ActivityLogService;
@@ -20,7 +20,6 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 
 import java.time.LocalDateTime;
-import java.util.Arrays;
 import java.util.List;
 
 import static org.mockito.ArgumentMatchers.any;
@@ -85,7 +84,7 @@ class BoardControllerTest {
     @Test
     @WithMockUserPrincipal(id = 1L, username = "testuser", roles = {"USER"})
     void getAllBoards_ShouldReturnBoardsList() throws Exception {
-        List<BoardDTO> boards = Arrays.asList(testBoard);
+        List<BoardDTO> boards = List.of(testBoard);
         when(authorizationService.isAdminOrModerator()).thenReturn(false);
         when(boardService.getAllBoards(1L, false)).thenReturn(boards);
 
@@ -111,7 +110,7 @@ class BoardControllerTest {
     @Test
     @WithMockUserPrincipal(id = 3L, username = "adminuser", roles = {"ADMIN"})
     void getAllBoards_Admin_ShouldSeeAllBoards() throws Exception {
-        List<BoardDTO> boards = Arrays.asList(testBoard);
+        List<BoardDTO> boards = List.of(testBoard);
         when(authorizationService.isAdminOrModerator()).thenReturn(true);
         when(boardService.getAllBoards(3L, true)).thenReturn(boards);
 
@@ -134,7 +133,7 @@ class BoardControllerTest {
     }
 
     @Test
-    @WithMockUserPrincipal(id = 1L, username = "testuser", roles = {"USER"})
+    @WithMockUserPrincipal(id = 1L, roles = {"USER"})
     void createBoard_ShouldReturnCreatedBoard() throws Exception {
         CreateBoardRequest request = CreateBoardRequest.builder()
                 .name("New Board")
@@ -153,7 +152,7 @@ class BoardControllerTest {
     }
 
     @Test
-    @WithMockUserPrincipal(id = 1L, username = "testuser", roles = {"USER"})
+    @WithMockUserPrincipal(id = 1L, username = "testuser")
     void createBoard_WithInvalidRequest_ShouldReturnBadRequest() throws Exception {
         CreateBoardRequest request = CreateBoardRequest.builder()
                 .name("") // Invalid: empty name

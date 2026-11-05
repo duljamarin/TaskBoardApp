@@ -1,6 +1,6 @@
 package com.taskboard.service;
 
-import com.taskboard.model.dto.ActivityLogDTO;
+import com.taskboard.model.dto.response.ActivityLogDTO;
 import com.taskboard.model.entity.ActivityLog;
 import com.taskboard.repository.ActivityLogRepository;
 import lombok.RequiredArgsConstructor;
@@ -12,7 +12,6 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.HashMap;
 import java.util.List;
-import java.util.stream.Collectors;
 
 /**
  * Service for activity logging operations.
@@ -30,14 +29,14 @@ public class ActivityLogService {
      */
     @Transactional
     public void record(ActivityRecord record) {
-        log.debug("Logging activity: {} - {}", record.getType(), record.getDescription());
+        log.debug("Logging activity: {} - {}", record.type(), record.description());
 
         ActivityLog activityLog = ActivityLog.builder()
-                .board(record.getBoard())
-                .user(record.getUser())
-                .activityType(record.getType())
-                .description(record.getDescription())
-                .metadata(new HashMap<>(record.getDetails()))
+                .board(record.board())
+                .user(record.user())
+                .activityType(record.type())
+                .description(record.description())
+                .metadata(new HashMap<>(record.details()))
                 .build();
 
         activityLogRepository.save(activityLog);
@@ -53,8 +52,8 @@ public class ActivityLogService {
 
         Pageable pageable = PageRequest.of(0, limit);
         return activityLogRepository.findRecentByBoardId(boardId, pageable).stream()
-                .map(this::convertToDTO)
-                .collect(Collectors.toList());
+                .map(ActivityLogDTO::from)
+                .toList();
     }
 
     /**
@@ -67,8 +66,8 @@ public class ActivityLogService {
         Pageable pageable = PageRequest.of(page, size);
         return activityLogRepository.findByBoardIdOrderByCreatedAtDesc(boardId, pageable)
                 .getContent().stream()
-                .map(this::convertToDTO)
-                .collect(Collectors.toList());
+                .map(ActivityLogDTO::from)
+                .toList();
     }
 
     /**
@@ -78,22 +77,4 @@ public class ActivityLogService {
     public long getActivityCount(Long boardId) {
         return activityLogRepository.countByBoardId(boardId);
     }
-
-    /**
-     * Convert ActivityLog entity to DTO.
-     */
-    private ActivityLogDTO convertToDTO(ActivityLog log) {
-        return ActivityLogDTO.builder()
-                .id(log.getId())
-                .boardId(log.getBoard().getId())
-                .boardName(log.getBoard().getName())
-                .userId(log.getUser() != null ? log.getUser().getId() : null)
-                .username(log.getUser() != null ? log.getUser().getUsername() : null)
-                .activityType(log.getActivityType())
-                .description(log.getDescription())
-                .metadata(log.getMetadata())
-                .createdAt(log.getCreatedAt())
-                .build();
-    }
 }
-

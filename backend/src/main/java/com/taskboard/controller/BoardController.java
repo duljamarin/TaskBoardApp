@@ -1,8 +1,8 @@
 package com.taskboard.controller;
 
-import com.taskboard.model.dto.ActivityLogDTO;
-import com.taskboard.model.dto.BoardDTO;
-import com.taskboard.model.dto.CreateBoardRequest;
+import com.taskboard.model.dto.request.CreateBoardRequest;
+import com.taskboard.model.dto.response.ActivityLogDTO;
+import com.taskboard.model.dto.response.BoardDTO;
 import com.taskboard.security.AuthorizationService;
 import com.taskboard.security.CurrentUser;
 import com.taskboard.security.UserPrincipal;
@@ -40,7 +40,7 @@ public class BoardController {
     public ResponseEntity<List<BoardDTO>> getAllBoards(@CurrentUser UserPrincipal currentUser) {
         log.info("GET /api/v1/boards - User: {} - Getting boards", currentUser.getUsername());
         List<BoardDTO> boards = boardService.getAllBoards(
-                currentUser.getId(), authorizationService.isAdminOrModerator());
+                currentUser.id(), authorizationService.isAdminOrModerator());
         return ResponseEntity.ok(boards);
     }
 
@@ -64,8 +64,8 @@ public class BoardController {
     public ResponseEntity<BoardDTO> createBoard(
             @Valid @RequestBody CreateBoardRequest request,
             @CurrentUser UserPrincipal currentUser) {
-        log.info("POST /api/v1/boards - User: {} - Creating board: {}", currentUser.getUsername(), request.getName());
-        BoardDTO board = boardService.createBoard(request, currentUser.getId());
+        log.info("POST /api/v1/boards - User: {} - Creating board: {}", currentUser.getUsername(), request.name());
+        BoardDTO board = boardService.createBoard(request, currentUser.id());
         return ResponseEntity.status(HttpStatus.CREATED).body(board);
     }
 

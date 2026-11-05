@@ -1,11 +1,10 @@
 package com.taskboard.service;
 
 import com.taskboard.exception.ResourceNotFoundException;
-import com.taskboard.model.dto.CardDTO;
-import com.taskboard.model.dto.CardMapper;
-import com.taskboard.model.dto.CardMoveDTO;
-import com.taskboard.model.dto.CreateCardRequest;
-import com.taskboard.model.dto.UpdateCardRequest;
+import com.taskboard.model.dto.request.CardMoveDTO;
+import com.taskboard.model.dto.request.CreateCardRequest;
+import com.taskboard.model.dto.request.UpdateCardRequest;
+import com.taskboard.model.dto.response.CardDTO;
 import com.taskboard.model.entity.*;
 import com.taskboard.repository.BoardMemberRepository;
 import com.taskboard.repository.CardRepository;
@@ -22,7 +21,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
-import java.util.stream.Collectors;
 
 /**
  * Service for card operations.
@@ -46,8 +44,8 @@ public class CardService {
     public List<CardDTO> getCardsByListId(Long listId) {
         log.debug("Fetching cards for list: {}", listId);
         return cardRepository.findByListIdOrderByPositionAsc(listId).stream()
-                .map(CardMapper::toDTO)
-                .collect(Collectors.toList());
+                .map(CardDTO::from)
+                .toList();
     }
 
     @Transactional(readOnly = true)
@@ -55,44 +53,44 @@ public class CardService {
         log.debug("Fetching card with id: {}", id);
         Card card = cardRepository.findByIdWithDetails(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Card", "id", id));
-        return CardMapper.toDTO(card);
+        return CardDTO.from(card);
     }
 
     @CacheEvict(value = "boards", allEntries = true)
     @Transactional
     public CardDTO createCard(CreateCardRequest request, Long userId) {
-        log.info("Creating new card: {} in list: {} by user: {}", request.getTitle(), request.getListId(), userId);
+        log.info("Creating new card: {} in list: {} by user: {}", request.title(), request.listId(), userId);
 
-        BoardList list = listRepository.findById(request.getListId())
-                .orElseThrow(() -> new ResourceNotFoundException("List", "id", request.getListId()));
+        BoardList list = listRepository.findById(request.listId())
+                .orElseThrow(() -> new ResourceNotFoundException("List", "id", request.listId()));
 
         User assignedTo = null;
-        if (request.getAssignedToId() != null) {
-            assignedTo = userRepository.findById(request.getAssignedToId()).orElse(null);
+        if (request.assignedToId() != null) {
+            assignedTo = userRepository.findById(request.assignedToId()).orElse(null);
         }
 
         User creator = userRepository.findById(userId)
                 .orElseThrow(() -> new ResourceNotFoundException("User", "id", userId));
 
         // Lock the list row to serialize concurrent position calculations
-        listRepository.findByIdForUpdate(request.getListId())
-                .orElseThrow(() -> new ResourceNotFoundException("List", "id", request.getListId()));
+        listRepository.findByIdForUpdate(request.listId())
+                .orElseThrow(() -> new ResourceNotFoundException("List", "id", request.listId()));
 
-        Integer position = request.getPosition();
+        Integer position = request.position();
         if (position == null) {
-            position = cardRepository.findMaxPositionByListId(request.getListId()) + 1;
+            position = cardRepository.findMaxPositionByListId(request.listId()) + 1;
         } else {
-            cardRepository.incrementPositionsFrom(request.getListId(), position);
+            cardRepository.incrementPositionsFrom(request.listId(), position);
         }
 
         Card card = Card.builder()
-                .title(request.getTitle())
-                .description(request.getDescription())
+                .title(request.title())
+                .description(request.description())
                 .list(list)
                 .position(position)
                 .assignedTo(assignedTo)
-                .priority(request.getPriority() != null ? request.getPriority() : Priority.MEDIUM)
-                .dueDate(request.getDueDateAsLocalDateTime())
+                .priority(request.priority() != null ? request.priority() : Priority.MEDIUM)
+                .dueDate(request.dueDateAsLocalDateTime())
                 .build();
 
         card = cardRepository.save(card);
@@ -104,7 +102,7 @@ public class CardService {
 
         logCardCreated(card, creator);
 
-        CardDTO cardDTO = CardMapper.toDTO(card);
+        CardDTO cardDTO = CardDTO.from(card);
         eventPublisher.publishEvent(CardCreatedAppEvent.builder()
                 .cardId(card.getId())
                 .cardTitle(card.getTitle())
@@ -131,17 +129,17 @@ public class CardService {
         Card card = cardRepository.findByIdWithDetails(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Card", "id", id));
 
-        card.setTitle(request.getTitle());
-        card.setDescription(request.getDescription());
+        card.setTitle(request.title());
+        card.setDescription(request.description());
 
-        if (request.getPriority() != null) {
-            card.setPriority(request.getPriority());
+        if (request.priority() != null) {
+            card.setPriority(request.priority());
         }
 
-        card.setDueDate(request.getDueDateAsLocalDateTime());
+        card.setDueDate(request.dueDateAsLocalDateTime());
 
-        if (request.getAssignedToId() != null) {
-            User assignedTo = userRepository.findById(request.getAssignedToId()).orElse(null);
+        if (request.assignedToId() != null) {
+            User assignedTo = userRepository.findById(request.assignedToId()).orElse(null);
             card.setAssignedTo(assignedTo);
         }
 
@@ -160,7 +158,7 @@ public class CardService {
                 .detail("card_title", card.getTitle())
                 .build());
 
-        CardDTO cardDTO = CardMapper.toDTO(card);
+        CardDTO cardDTO = CardDTO.from(card);
         eventPublisher.publishEvent(CardUpdatedAppEvent.builder()
                 .boardId(card.getBoard().getId())
                 .cardDTO(cardDTO)

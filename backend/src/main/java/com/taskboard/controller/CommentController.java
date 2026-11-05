@@ -1,7 +1,7 @@
 package com.taskboard.controller;
 
-import com.taskboard.model.dto.CommentDTO;
-import com.taskboard.model.dto.CreateCommentRequest;
+import com.taskboard.model.dto.request.CreateCommentRequest;
+import com.taskboard.model.dto.response.CommentDTO;
 import com.taskboard.security.AuthorizationService;
 import com.taskboard.security.CurrentUser;
 import com.taskboard.security.UserPrincipal;
@@ -18,7 +18,6 @@ import java.util.List;
 
 /**
  * REST controller for card comments.
- *
  * Endpoints
  * ─────────
  * GET    /api/v1/cards/{cardId}/comments   → fetch thread (Redis-cached)
@@ -59,7 +58,7 @@ public class CommentController {
             @CurrentUser UserPrincipal currentUser) {
         log.info("POST comment on card {} by user {}", cardId, currentUser.getUsername());
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(commentService.addComment(cardId, request, currentUser.getId()));
+                .body(commentService.addComment(cardId, request, currentUser.id()));
     }
 
     /**
@@ -74,7 +73,7 @@ public class CommentController {
             @CurrentUser UserPrincipal currentUser) {
         log.info("PUT comment {} by user {}", id, currentUser.getUsername());
         return ResponseEntity.ok(
-                commentService.updateComment(id, request, currentUser.getId()));
+                commentService.updateComment(id, request, currentUser.id()));
     }
 
     /**
@@ -87,7 +86,7 @@ public class CommentController {
             @PathVariable Long id,
             @CurrentUser UserPrincipal currentUser) {
         log.info("DELETE comment {} by user {}", id, currentUser.getUsername());
-        commentService.deleteComment(id, currentUser.getId(), authorizationService.isAdmin());
+        commentService.deleteComment(id, currentUser.id(), authorizationService.isAdmin());
         return ResponseEntity.noContent().build();
     }
 }

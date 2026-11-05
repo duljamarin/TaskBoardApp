@@ -1,9 +1,9 @@
 package com.taskboard.controller;
 
-import com.taskboard.model.dto.AuthResponse;
-import com.taskboard.model.dto.LoginRequest;
-import com.taskboard.model.dto.RefreshTokenRequest;
-import com.taskboard.model.dto.RegisterRequest;
+import com.taskboard.model.dto.request.LoginRequest;
+import com.taskboard.model.dto.request.RefreshTokenRequest;
+import com.taskboard.model.dto.request.RegisterRequest;
+import com.taskboard.model.dto.response.AuthResponse;
 import com.taskboard.service.AuthService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -32,7 +32,7 @@ public class AuthController {
      */
     @PostMapping("/login")
     public ResponseEntity<AuthResponse> login(@Valid @RequestBody LoginRequest loginRequest) {
-        log.info("Login request received for user: {}", loginRequest.getUsername());
+        log.info("Login request received for user: {}", loginRequest.username());
         AuthResponse response = authService.login(loginRequest);
         return ResponseEntity.ok(response);
     }
@@ -45,7 +45,7 @@ public class AuthController {
      */
     @PostMapping("/register")
     public ResponseEntity<AuthResponse> register(@Valid @RequestBody RegisterRequest registerRequest) {
-        log.info("Registration request received for user: {}", registerRequest.getUsername());
+        log.info("Registration request received for user: {}", registerRequest.username());
         AuthResponse response = authService.register(registerRequest);
         return ResponseEntity.status(HttpStatus.CREATED).body(response);
     }
@@ -59,7 +59,7 @@ public class AuthController {
     @PostMapping("/refresh")
     public ResponseEntity<?> refreshToken(@Valid @RequestBody RefreshTokenRequest request) {
         log.info("Token refresh request received");
-        String newAccessToken = authService.refreshAccessToken(request.getRefreshToken());
+        String newAccessToken = authService.refreshAccessToken(request.refreshToken());
         return ResponseEntity.ok(new TokenRefreshResponse(newAccessToken));
     }
 

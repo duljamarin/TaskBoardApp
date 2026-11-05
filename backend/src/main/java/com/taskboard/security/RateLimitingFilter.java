@@ -40,14 +40,14 @@ public class RateLimitingFilter extends OncePerRequestFilter {
         String clientIp = getClientIp(request);
         RateWindow window = rateLimits.compute(clientIp, (key, existing) -> {
             long now = System.currentTimeMillis();
-            if (existing == null || now - existing.windowStart > WINDOW_MS) {
+            if (existing == null || now - existing.windowStart() > WINDOW_MS) {
                 return new RateWindow(now, new AtomicInteger(1));
             }
-            existing.count.incrementAndGet();
+            existing.count().incrementAndGet();
             return existing;
         });
 
-        if (window.count.get() > MAX_REQUESTS_PER_WINDOW) {
+        if (window.count().get() > MAX_REQUESTS_PER_WINDOW) {
             log.warn("Rate limit exceeded for IP: {} on path: {}", clientIp, path);
             response.setStatus(HttpStatus.TOO_MANY_REQUESTS.value());
             response.setContentType("application/json");
@@ -66,13 +66,6 @@ public class RateLimitingFilter extends OncePerRequestFilter {
         return request.getRemoteAddr();
     }
 
-    private static class RateWindow {
-        final long windowStart;
-        final AtomicInteger count;
-
-        RateWindow(long windowStart, AtomicInteger count) {
-            this.windowStart = windowStart;
-            this.count = count;
-        }
-    }
+    /** One fixed window of request counts for a single client. */
+    private record RateWindow(long windowStart, AtomicInteger count) {}
 }

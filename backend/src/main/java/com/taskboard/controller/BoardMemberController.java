@@ -1,6 +1,6 @@
 package com.taskboard.controller;
 
-import com.taskboard.model.dto.BoardMemberDTO;
+import com.taskboard.model.dto.response.BoardMemberDTO;
 import com.taskboard.security.CurrentUser;
 import com.taskboard.security.UserPrincipal;
 import com.taskboard.service.BoardMemberService;

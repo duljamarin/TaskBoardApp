@@ -1,12 +1,15 @@
 package com.taskboard.service.event;
 
-import com.taskboard.model.dto.CardDTO;
+import com.taskboard.model.dto.response.CardDTO;
 import lombok.Builder;
-import lombok.Getter;
 
-@Getter
+/**
+ * Published after a card is updated. Drives a WebSocket broadcast only — card edits are not
+ * forwarded to the message bus.
+ */
 @Builder
-public class CardUpdatedAppEvent {
-    private final Long boardId;
-    private final CardDTO cardDTO;
+public record CardUpdatedAppEvent(
+        Long boardId,
+        CardDTO cardDTO
+) {
 }

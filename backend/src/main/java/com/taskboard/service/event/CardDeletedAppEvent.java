@@ -1,12 +1,15 @@
 package com.taskboard.service.event;
 
 import lombok.Builder;
-import lombok.Getter;
 
-@Getter
+/**
+ * Published after a card is deleted. Drives a WebSocket broadcast only — card deletions are not
+ * forwarded to the message bus.
+ */
 @Builder
-public class CardDeletedAppEvent {
-    private final Long boardId;
-    private final Long cardId;
-    private final Long listId;
+public record CardDeletedAppEvent(
+        Long boardId,
+        Long cardId,
+        Long listId
+) {
 }

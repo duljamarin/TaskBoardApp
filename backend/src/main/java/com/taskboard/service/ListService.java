@@ -1,9 +1,8 @@
 package com.taskboard.service;
 
 import com.taskboard.exception.ResourceNotFoundException;
-import com.taskboard.model.dto.CreateListRequest;
-import com.taskboard.model.dto.ListDTO;
-import com.taskboard.model.dto.ListMapper;
+import com.taskboard.model.dto.request.CreateListRequest;
+import com.taskboard.model.dto.response.ListDTO;
 import com.taskboard.model.entity.*;
 import com.taskboard.repository.BoardRepository;
 import com.taskboard.repository.ListRepository;
@@ -14,7 +13,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
-import java.util.stream.Collectors;
 
 /**
  * Service for list operations.
@@ -42,8 +40,8 @@ public class ListService {
         }
 
         return listRepository.findByBoardIdOrderByPositionAsc(boardId).stream()
-                .map(ListMapper::toDTO)
-                .collect(Collectors.toList());
+                .map(ListDTO::from)
+                .toList();
     }
 
     /**
@@ -54,7 +52,7 @@ public class ListService {
         log.debug("Fetching list with id: {}", id);
         BoardList list = listRepository.findByIdWithCards(id)
                 .orElseThrow(() -> new ResourceNotFoundException("List", "id", id));
-        return ListMapper.toDTOWithCards(list);
+        return ListDTO.fromWithCards(list);
     }
 
     /**
@@ -63,26 +61,26 @@ public class ListService {
     @CacheEvict(value = "boards", allEntries = true)
     @Transactional
     public ListDTO createList(CreateListRequest request) {
-        log.info("Creating new list: {} for board: {}", request.getName(), request.getBoardId());
+        log.info("Creating new list: {} for board: {}", request.name(), request.boardId());
 
-        Board board = boardRepository.findByIdAndArchivedFalse(request.getBoardId())
-                .orElseThrow(() -> new ResourceNotFoundException("Board", "id", request.getBoardId()));
+        Board board = boardRepository.findByIdAndArchivedFalse(request.boardId())
+                .orElseThrow(() -> new ResourceNotFoundException("Board", "id", request.boardId()));
 
         // Lock the board row to serialize concurrent list position calculations
-        boardRepository.findByIdForUpdate(request.getBoardId())
-                .orElseThrow(() -> new ResourceNotFoundException("Board", "id", request.getBoardId()));
+        boardRepository.findByIdForUpdate(request.boardId())
+                .orElseThrow(() -> new ResourceNotFoundException("Board", "id", request.boardId()));
 
         // Determine position
-        Integer position = request.getPosition();
+        Integer position = request.position();
         if (position == null) {
-            position = listRepository.findMaxPositionByBoardId(request.getBoardId()) + 1;
+            position = listRepository.findMaxPositionByBoardId(request.boardId()) + 1;
         } else {
             // Shift existing lists if inserting at specific position
-            listRepository.incrementPositionsFrom(request.getBoardId(), position);
+            listRepository.incrementPositionsFrom(request.boardId(), position);
         }
 
         BoardList list = BoardList.builder()
-                .name(request.getName())
+                .name(request.name())
                 .board(board)
                 .position(position)
                 .build();
@@ -98,7 +96,7 @@ public class ListService {
                 .detail("position", list.getPosition())
                 .build());
 
-        return ListMapper.toDTO(list);
+        return ListDTO.from(list);
     }
 
     /**
@@ -112,12 +110,12 @@ public class ListService {
         BoardList list = listRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("List", "id", id));
 
-        list.setName(request.getName());
+        list.setName(request.name());
 
         // Handle position change if specified
-        if (request.getPosition() != null && !request.getPosition().equals(list.getPosition())) {
+        if (request.position() != null && !request.position().equals(list.getPosition())) {
             // Reorder logic would go here
-            list.setPosition(request.getPosition());
+            list.setPosition(request.position());
         }
 
         list = listRepository.save(list);
@@ -130,7 +128,7 @@ public class ListService {
                 .detail("list_name", list.getName())
                 .build());
 
-        return ListMapper.toDTO(list);
+        return ListDTO.from(list);
     }
 
     /**

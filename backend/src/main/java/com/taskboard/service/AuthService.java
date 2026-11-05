@@ -1,9 +1,9 @@
 package com.taskboard.service;
 
 import com.taskboard.exception.ResourceNotFoundException;
-import com.taskboard.model.dto.AuthResponse;
-import com.taskboard.model.dto.LoginRequest;
-import com.taskboard.model.dto.RegisterRequest;
+import com.taskboard.model.dto.request.LoginRequest;
+import com.taskboard.model.dto.request.RegisterRequest;
+import com.taskboard.model.dto.response.AuthResponse;
 import com.taskboard.model.entity.Role;
 import com.taskboard.model.entity.User;
 import com.taskboard.repository.RoleRepository;
@@ -47,12 +47,12 @@ public class AuthService {
      */
     @Transactional
     public AuthResponse login(LoginRequest loginRequest) {
-        log.info("Authenticating user: {}", loginRequest.getUsername());
+        log.info("Authenticating user: {}", loginRequest.username());
 
         Authentication authentication = authenticationManager.authenticate(
                 new UsernamePasswordAuthenticationToken(
-                        loginRequest.getUsername(),
-                        loginRequest.getPassword()
+                        loginRequest.username(),
+                        loginRequest.password()
                 )
         );
 
@@ -61,14 +61,14 @@ public class AuthService {
         String accessToken = tokenProvider.generateToken(authentication);
         String refreshToken = tokenProvider.generateRefreshToken(authentication);
 
-        User user = userRepository.findByUsername(loginRequest.getUsername())
+        User user = userRepository.findByUsername(loginRequest.username())
                 .orElseThrow(() -> new ResourceNotFoundException("User not found"));
 
         List<String> roles = user.getRoles().stream()
                 .map(role -> role.getName().name())
                 .toList();
 
-        log.info("User authenticated successfully: {}", loginRequest.getUsername());
+        log.info("User authenticated successfully: {}", loginRequest.username());
 
         return new AuthResponse(
                 accessToken,
@@ -88,24 +88,24 @@ public class AuthService {
      */
     @Transactional
     public AuthResponse register(RegisterRequest registerRequest) {
-        log.info("Registering new user: {}", registerRequest.getUsername());
+        log.info("Registering new user: {}", registerRequest.username());
 
         // Check if username already exists
-        if (userRepository.existsByUsername(registerRequest.getUsername())) {
+        if (userRepository.existsByUsername(registerRequest.username())) {
             throw new IllegalArgumentException("Username already exists");
         }
 
         // Check if email already exists
-        if (userRepository.existsByEmail(registerRequest.getEmail())) {
+        if (userRepository.existsByEmail(registerRequest.email())) {
             throw new IllegalArgumentException("Email already exists");
         }
 
         // Create new user
         User user = User.builder()
-                .username(registerRequest.getUsername())
-                .email(registerRequest.getEmail())
-                .password(passwordEncoder.encode(registerRequest.getPassword()))
-                .fullName(registerRequest.getFullName())
+                .username(registerRequest.username())
+                .email(registerRequest.email())
+                .password(passwordEncoder.encode(registerRequest.password()))
+                .fullName(registerRequest.fullName())
                 .active(true)
                 .roles(new HashSet<>())
                 .build();
@@ -117,13 +117,13 @@ public class AuthService {
 
         userRepository.save(user);
 
-        log.info("User registered successfully: {}", registerRequest.getUsername());
+        log.info("User registered successfully: {}", registerRequest.username());
 
         // Auto-login after registration
         Authentication authentication = authenticationManager.authenticate(
                 new UsernamePasswordAuthenticationToken(
-                        registerRequest.getUsername(),
-                        registerRequest.getPassword()
+                        registerRequest.username(),
+                        registerRequest.password()
                 )
         );
 

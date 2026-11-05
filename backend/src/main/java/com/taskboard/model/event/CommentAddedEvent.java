@@ -1,27 +1,25 @@
 package com.taskboard.model.event;
-import lombok.AllArgsConstructor;
+
 import lombok.Builder;
-import lombok.Data;
-import lombok.NoArgsConstructor;
-import java.io.Serializable;
+
 import java.time.LocalDateTime;
+
 /**
  * Event published to RabbitMQ when a comment is added to a card.
  * Consumed by NotificationConsumer to notify relevant users.
+ *
+ * @param contentPreview first 100 characters of the comment, for notification previews
  */
-@Data
 @Builder
-@NoArgsConstructor
-@AllArgsConstructor
-public class CommentAddedEvent implements Serializable {
-    private Long   commentId;
-    private Long   cardId;
-    private String cardTitle;
-    private Long   boardId;
-    private String boardName;
-    private Long   authorId;
-    private String authorUsername;
-    /** First 100 characters of the comment for notification previews. */
-    private String contentPreview;
-    private LocalDateTime timestamp;
+public record CommentAddedEvent(
+        Long commentId,
+        Long cardId,
+        String cardTitle,
+        Long boardId,
+        String boardName,
+        Long authorId,
+        String authorUsername,
+        String contentPreview,
+        LocalDateTime timestamp
+) implements DomainEvent {
 }

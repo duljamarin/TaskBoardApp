@@ -1,7 +1,7 @@
 package com.taskboard.controller;
 
-import com.taskboard.model.dto.RoleAssignmentRequest;
-import com.taskboard.model.dto.UserDTO;
+import com.taskboard.model.dto.request.RoleAssignmentRequest;
+import com.taskboard.model.dto.response.UserDTO;
 import com.taskboard.service.AdminService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;

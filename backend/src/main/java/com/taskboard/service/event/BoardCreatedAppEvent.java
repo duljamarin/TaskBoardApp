@@ -1,15 +1,34 @@
 package com.taskboard.service.event;
 
+import com.taskboard.model.event.BoardCreatedEvent;
 import lombok.Builder;
-import lombok.Getter;
 
-@Getter
+import java.time.LocalDateTime;
+
+/**
+ * Published after a board is created (within the transaction).
+ * Consumed after commit to publish the matching integration event.
+ */
 @Builder
-public class BoardCreatedAppEvent {
-    private final Long boardId;
-    private final String boardName;
-    private final String description;
-    private final String color;
-    private final Long createdByUserId;
-    private final String createdByUsername;
+public record BoardCreatedAppEvent(
+        Long boardId,
+        String boardName,
+        String description,
+        String color,
+        Long createdByUserId,
+        String createdByUsername
+) implements IntegrationEventSource {
+
+    @Override
+    public BoardCreatedEvent toDomainEvent() {
+        return BoardCreatedEvent.builder()
+                .boardId(boardId)
+                .boardName(boardName)
+                .description(description)
+                .color(color)
+                .createdByUserId(createdByUserId)
+                .createdByUsername(createdByUsername)
+                .timestamp(LocalDateTime.now())
+                .build();
+    }
 }

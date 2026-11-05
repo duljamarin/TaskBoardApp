@@ -1,7 +1,7 @@
 package com.taskboard.service;
 
 import com.taskboard.exception.ResourceNotFoundException;
-import com.taskboard.model.dto.BoardMemberDTO;
+import com.taskboard.model.dto.response.BoardMemberDTO;
 import com.taskboard.model.entity.Board;
 import com.taskboard.model.entity.BoardMember;
 import com.taskboard.model.entity.BoardMemberRole;
@@ -15,7 +15,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
-import java.util.stream.Collectors;
 
 @Slf4j
 @Service
@@ -29,8 +28,8 @@ public class BoardMemberService {
     @Transactional(readOnly = true)
     public List<BoardMemberDTO> getMembers(Long boardId) {
         return boardMemberRepository.findByBoardId(boardId).stream()
-                .map(this::toDTO)
-                .collect(Collectors.toList());
+                .map(BoardMemberDTO::from)
+                .toList();
     }
 
     @Transactional
@@ -62,7 +61,7 @@ public class BoardMemberService {
 
         member = boardMemberRepository.save(member);
         log.info("Added/updated member {} on board {} with role {}", user.getUsername(), boardId, memberRole);
-        return toDTO(member);
+        return BoardMemberDTO.from(member);
     }
 
     @Transactional
@@ -78,14 +77,4 @@ public class BoardMemberService {
         log.info("Removed member {} from board {}", userId, boardId);
     }
 
-    private BoardMemberDTO toDTO(BoardMember member) {
-        return BoardMemberDTO.builder()
-                .id(member.getId())
-                .userId(member.getUser().getId())
-                .username(member.getUser().getUsername())
-                .fullName(member.getUser().getFullName())
-                .role(member.getRole().name())
-                .createdAt(member.getCreatedAt())
-                .build();
-    }
 }

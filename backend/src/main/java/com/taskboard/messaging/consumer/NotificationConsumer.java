@@ -5,6 +5,7 @@ import com.taskboard.model.event.BoardCreatedEvent;
 import com.taskboard.model.event.CardCreatedEvent;
 import com.taskboard.model.event.CardMovedEvent;
 import com.taskboard.model.event.CommentAddedEvent;
+import com.taskboard.model.event.DomainEvent;
 import com.taskboard.repository.CardRepository;
 import com.taskboard.service.NotificationService;
 import lombok.RequiredArgsConstructor;
@@ -25,7 +26,12 @@ public class NotificationConsumer {
 
     @RabbitListener(queues = "${taskboard.rabbitmq.queue.notifications:taskboard.notifications}")
     public void handleEvent(Message message) {
-        Object event = messageConverter.fromMessage(message);
+        Object payload = messageConverter.fromMessage(message);
+        if (!(payload instanceof DomainEvent event)) {
+            log.warn("Unrecognized payload in notifications queue: {}", payload.getClass().getName());
+            return;
+        }
+
         log.info("Notification consumer received: {} ({})", event.getClass().getSimpleName(), event);
 
         switch (event) {
@@ -33,58 +39,58 @@ public class NotificationConsumer {
             case CardCreatedEvent e -> handleCardCreated(e);
             case CommentAddedEvent e -> handleCommentAdded(e);
             case BoardCreatedEvent e ->
-                    log.info("Board '{}' created by '{}'", e.getBoardName(), e.getCreatedByUsername());
-            default -> log.warn("Unrecognized event type: {}", event.getClass().getName());
+                    log.info("Board '{}' created by '{}'", e.boardName(), e.createdByUsername());
         }
     }
 
     private void handleCardMoved(CardMovedEvent event) {
         log.info("Card '{}' moved from '{}' to '{}'",
-                event.getCardTitle(), event.getFromListName(), event.getToListName());
+                event.cardTitle(), event.fromListName(), event.toListName());
 
-        cardRepository.findByIdWithDetails(event.getCardId()).ifPresent(card -> {
-            if (card.getAssignedTo() != null
-                    && !card.getAssignedTo().getId().equals(event.getMovedByUserId())) {
-                notificationService.createNotification(
-                        card.getAssignedTo().getId(),
-                        NotificationType.CARD_MOVED,
-                        "Card moved",
-                        String.format("'%s' was moved from '%s' to '%s'",
-                                event.getCardTitle(), event.getFromListName(), event.getToListName()),
-                        event.getCardId(), "CARD");
-            }
-        });
+        notifyAssignee(event.cardId(), event.movedByUserId(),
+                NotificationType.CARD_MOVED,
+                "Card moved",
+                "'%s' was moved from '%s' to '%s'".formatted(
+                        event.cardTitle(), event.fromListName(), event.toListName()),
+                event.cardId(), "CARD");
     }
 
     private void handleCardCreated(CardCreatedEvent event) {
         log.info("Card '{}' created, assignedTo={}, createdBy={}",
-                event.getCardTitle(), event.getAssignedToUserId(), event.getCreatedByUserId());
+                event.cardTitle(), event.assignedToUserId(), event.createdByUserId());
 
-        if (event.getAssignedToUserId() != null
-                && !event.getAssignedToUserId().equals(event.getCreatedByUserId())) {
+        if (event.assignedToUserId() != null
+                && !event.assignedToUserId().equals(event.createdByUserId())) {
             notificationService.createNotification(
-                    event.getAssignedToUserId(),
+                    event.assignedToUserId(),
                     NotificationType.CARD_ASSIGNED,
                     "Card assigned to you",
-                    String.format("You were assigned to '%s' in board '%s'",
-                            event.getCardTitle(), event.getBoardName()),
-                    event.getCardId(), "CARD");
+                    "You were assigned to '%s' in board '%s'".formatted(
+                            event.cardTitle(), event.boardName()),
+                    event.cardId(), "CARD");
         }
     }
 
     private void handleCommentAdded(CommentAddedEvent event) {
-        log.info("'{}' commented on card '{}'", event.getAuthorUsername(), event.getCardTitle());
+        log.info("'{}' commented on card '{}'", event.authorUsername(), event.cardTitle());
 
-        cardRepository.findByIdWithDetails(event.getCardId()).ifPresent(card -> {
+        notifyAssignee(event.cardId(), event.authorId(),
+                NotificationType.COMMENT_ADDED,
+                "New comment",
+                "'%s' commented on '%s'".formatted(event.authorUsername(), event.cardTitle()),
+                event.commentId(), "COMMENT");
+    }
+
+    /**
+     * Notify the card's assignee, unless they are the user who triggered the event.
+     */
+    private void notifyAssignee(Long cardId, Long actingUserId, NotificationType type,
+                                String title, String message, Long referenceId, String referenceType) {
+        cardRepository.findByIdWithDetails(cardId).ifPresent(card -> {
             if (card.getAssignedTo() != null
-                    && !card.getAssignedTo().getId().equals(event.getAuthorId())) {
+                    && !card.getAssignedTo().getId().equals(actingUserId)) {
                 notificationService.createNotification(
-                        card.getAssignedTo().getId(),
-                        NotificationType.COMMENT_ADDED,
-                        "New comment",
-                        String.format("'%s' commented on '%s'",
-                                event.getAuthorUsername(), event.getCardTitle()),
-                        event.getCommentId(), "COMMENT");
+                        card.getAssignedTo().getId(), type, title, message, referenceId, referenceType);
             }
         });
     }
