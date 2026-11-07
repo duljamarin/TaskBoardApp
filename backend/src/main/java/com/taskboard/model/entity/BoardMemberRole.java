@@ -1,5 +1,7 @@
 package com.taskboard.model.entity;
 
+import java.util.Comparator;
+
 /**
  * Roles a user can hold within a board, most privileged first.
  *
@@ -16,6 +18,13 @@ public enum BoardMemberRole {
 
     /** Read access plus card assignment. */
     MEMBER(1);
+
+    /**
+     * Orders roles by privilege, most privileged first — derived from {@code rank}, so it follows
+     * the hierarchy rather than the declaration order.
+     */
+    public static final Comparator<BoardMemberRole> MOST_PRIVILEGED_FIRST =
+            Comparator.comparingInt((BoardMemberRole role) -> role.rank).reversed();
 
     private final int rank;
 

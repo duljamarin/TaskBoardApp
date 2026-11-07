@@ -1,5 +1,5 @@
 import api from './axios';
-import { Card, CreateCardRequest, CardMoveRequest } from '../types';
+import { Card, CreateCardRequest, UpdateCardRequest, CardMoveRequest } from '../types';
 
 export const cardApi = {
   getByListId: async (listId: number): Promise<Card[]> => {
@@ -17,7 +17,7 @@ export const cardApi = {
     return response.data;
   },
 
-  update: async (id: number, data: CreateCardRequest): Promise<Card> => {
+  update: async (id: number, data: UpdateCardRequest): Promise<Card> => {
     const response = await api.put<Card>(`/cards/${id}`, data);
     return response.data;
   },
@@ -31,4 +31,3 @@ export const cardApi = {
     await api.delete(`/cards/${id}`);
   },
 };
-

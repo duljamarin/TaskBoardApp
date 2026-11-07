@@ -38,12 +38,15 @@ export interface RoleAssignmentRequest {
 }
 
 // Board types
+/** Mirrors the backend `BoardMemberRole` enum. */
+export type BoardMemberRole = 'OWNER' | 'EDITOR' | 'MEMBER';
+
 export interface BoardMember {
   id: number;
   userId: number;
   username: string;
   fullName?: string;
-  role: 'OWNER' | 'EDITOR' | 'MEMBER';
+  role: BoardMemberRole;
   createdAt: string;
 }
 
@@ -55,7 +58,9 @@ export interface Board {
   ownerId: number;
   ownerUsername: string;
   archived: boolean;
+  /** Empty unless the board was loaded through an endpoint that fetches its lists. */
   lists: List[];
+  /** Owner first, then alphabetically by username within a role. */
   members: BoardMember[];
   createdAt: string;
   updatedAt: string;
@@ -65,6 +70,8 @@ export interface CreateBoardRequest {
   name: string;
   description?: string;
   color?: string;
+  /** Admin-only override; the backend defaults to the authenticated user. */
+  ownerId?: number;
 }
 
 // List types
@@ -106,6 +113,7 @@ export interface Card {
   id: number;
   title: string;
   description?: string;
+  boardId: number;
   listId: number;
   listName: string;
   position: number;
@@ -124,6 +132,18 @@ export interface CreateCardRequest {
   description?: string;
   listId: number;
   position?: number;
+  priority?: Priority;
+  dueDate?: string;
+  assignedToId?: number;
+}
+
+/**
+ * Payload for `PUT /cards/{id}` (backend `UpdateCardRequest`). The card keeps its current list
+ * and position, so neither is sent — use `cardApi.move` to relocate a card.
+ */
+export interface UpdateCardRequest {
+  title: string;
+  description?: string;
   priority?: Priority;
   dueDate?: string;
   assignedToId?: number;
@@ -164,6 +184,35 @@ export interface UserSummary {
   id: number;
   username: string;
   fullName: string | null;
+}
+
+// Activity log types
+/** Mirrors the backend `ActivityType` enum. */
+export type ActivityType =
+  | 'BOARD_CREATED'
+  | 'BOARD_UPDATED'
+  | 'BOARD_ARCHIVED'
+  | 'LIST_CREATED'
+  | 'LIST_UPDATED'
+  | 'LIST_DELETED'
+  | 'CARD_CREATED'
+  | 'CARD_UPDATED'
+  | 'CARD_MOVED'
+  | 'CARD_DELETED'
+  | 'COMMENT_ADDED';
+
+export interface ActivityLog {
+  id: number;
+  boardId: number;
+  boardName: string;
+  /** Null for system-initiated activity. */
+  userId: number | null;
+  username: string | null;
+  activityType: ActivityType;
+  description: string;
+  /** Free-form JSON recorded with the activity; `{}` when nothing was captured. */
+  metadata: Record<string, unknown>;
+  createdAt: string;
 }
 
 // Notification types

@@ -4,6 +4,8 @@ import com.taskboard.exception.ResourceNotFoundException;
 import com.taskboard.model.dto.request.CreateBoardRequest;
 import com.taskboard.model.dto.response.BoardDTO;
 import com.taskboard.model.entity.Board;
+import com.taskboard.model.entity.BoardMember;
+import com.taskboard.model.entity.BoardMemberRole;
 import com.taskboard.model.entity.User;
 import com.taskboard.repository.BoardMemberRepository;
 import com.taskboard.repository.BoardRepository;
@@ -132,7 +134,39 @@ class BoardServiceTest {
         assertThat(result).isNotNull();
         verify(userRepository).findById(1L);
         verify(boardRepository).save(any(Board.class));
+        verify(boardMemberRepository).save(any(BoardMember.class));
         verify(eventPublisher).publishEvent(any(BoardCreatedAppEvent.class));
+
+        // The creator is returned as the board's owning member, without an extra query.
+        assertThat(result.members()).singleElement().satisfies(member -> {
+            assertThat(member.userId()).isEqualTo(1L);
+            assertThat(member.username()).isEqualTo("testuser");
+            assertThat(member.role()).isEqualTo(BoardMemberRole.OWNER.name());
+        });
+        verify(boardMemberRepository, never()).findByBoardIdWithUser(anyLong());
+    }
+
+    @Test
+    void getBoardById_ShouldIncludeMembersOwnerFirst() {
+        User other = User.builder()
+                .id(2L)
+                .username("anotheruser")
+                .fullName("Another User")
+                .active(true)
+                .build();
+
+        when(boardRepository.findByIdWithListsAndCards(1L)).thenReturn(Optional.of(testBoard));
+        when(boardMemberRepository.findByBoardIdWithUser(1L)).thenReturn(List.of(
+                BoardMember.builder().id(2L).board(testBoard).user(other)
+                        .role(BoardMemberRole.MEMBER).build(),
+                BoardMember.builder().id(1L).board(testBoard).user(testUser)
+                        .role(BoardMemberRole.OWNER).build()));
+
+        BoardDTO result = boardService.getBoardById(1L);
+
+        assertThat(result.members())
+                .extracting(member -> member.username() + ":" + member.role())
+                .containsExactly("testuser:OWNER", "anotheruser:MEMBER");
     }
 
     @Test

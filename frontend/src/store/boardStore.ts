@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { Board, List, Card, CreateBoardRequest, CreateListRequest, CreateCardRequest, CardMoveRequest } from '../types';
+import { Board, List, Card, CreateBoardRequest, CreateListRequest, CreateCardRequest, UpdateCardRequest, CardMoveRequest } from '../types';
 import { boardApi, listApi, cardApi } from '../api';
 
 interface BoardState {
@@ -22,7 +22,7 @@ interface BoardState {
 
   // Card actions
   createCard: (data: CreateCardRequest) => Promise<Card>;
-  updateCard: (id: number, data: CreateCardRequest) => Promise<void>;
+  updateCard: (id: number, data: UpdateCardRequest) => Promise<void>;
   moveCard: (id: number, data: CardMoveRequest) => Promise<void>;
   deleteCard: (id: number) => Promise<void>;
 
@@ -207,7 +207,7 @@ export const useBoardStore = create<BoardState>((set, get) => ({
     }
   },
 
-  updateCard: async (id: number, data: CreateCardRequest) => {
+  updateCard: async (id: number, data: UpdateCardRequest) => {
     set({ loading: true, error: null });
     try {
       const card = await cardApi.update(id, data);

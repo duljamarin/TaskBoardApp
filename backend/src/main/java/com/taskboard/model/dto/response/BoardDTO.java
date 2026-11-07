@@ -31,7 +31,7 @@ public record BoardDTO(
     }
 
     /**
-     * Convert without touching the lazily loaded {@code lists} collection.
+     * Convert without touching the lazily loaded {@code lists} collection, and without members.
      *
      * <p>Use this when the board's lists were not fetched — for a board that was just created or
      * updated, for instance. Reading {@code board.getLists()} there would fire an extra query
@@ -39,23 +39,34 @@ public record BoardDTO(
      * ({@code spring.jpa.open-in-view} is off).
      */
     public static BoardDTO from(Board board) {
-        return from(board, List.of());
+        return from(board, List.of(), List.of());
     }
 
     /**
-     * Convert including lists and their cards.
+     * Convert without the lazily loaded {@code lists} collection, but with the given members.
+     *
+     * <p>Members are not an association on {@link Board} — they live in their own
+     * {@code BoardMember} table — so they are always passed in by the caller, which loads them
+     * through {@code BoardMemberRepository}.
+     */
+    public static BoardDTO fromWithMembers(Board board, List<BoardMemberDTO> members) {
+        return from(board, List.of(), members);
+    }
+
+    /**
+     * Convert including lists and their cards, and the given members.
      *
      * <p>Requires {@code lists}, each list's {@code cards}, and each card's {@code labels} to be
      * initialised already — load the board through one of the {@code JOIN FETCH} queries on
      * {@code BoardRepository} first, or this walks the graph lazily and triggers N+1 selects.
      */
-    public static BoardDTO fromWithDetails(Board board) {
+    public static BoardDTO fromWithDetails(Board board, List<BoardMemberDTO> members) {
         return from(board, board.getLists().stream()
                 .map(ListDTO::fromWithCards)
-                .toList());
+                .toList(), members);
     }
 
-    private static BoardDTO from(Board board, List<ListDTO> lists) {
+    private static BoardDTO from(Board board, List<ListDTO> lists, List<BoardMemberDTO> members) {
         return BoardDTO.builder()
                 .id(board.getId())
                 .name(board.getName())
@@ -65,6 +76,7 @@ public record BoardDTO(
                 .ownerUsername(board.getOwner() != null ? board.getOwner().getUsername() : null)
                 .archived(board.getArchived())
                 .lists(lists)
+                .members(members)
                 .createdAt(board.getCreatedAt())
                 .updatedAt(board.getUpdatedAt())
                 .build();

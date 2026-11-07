@@ -17,7 +17,24 @@ public interface BoardMemberRepository extends JpaRepository<BoardMember, Long> 
 
     Optional<BoardMember> findByBoardIdAndUserId(Long boardId, Long userId);
 
-    List<BoardMember> findByBoardId(Long boardId);
+    /**
+     * Members of a board with their {@code user} eagerly loaded.
+     *
+     * <p>{@code BoardMemberDTO.from} reads the username and full name, so without this fetch each
+     * member costs an extra select.
+     */
+    @Query("SELECT bm FROM BoardMember bm JOIN FETCH bm.user WHERE bm.board.id = :boardId")
+    List<BoardMember> findByBoardIdWithUser(@Param("boardId") Long boardId);
+
+    /**
+     * Members of several boards in one query, with {@code user} and {@code board} eagerly loaded.
+     *
+     * <p>{@code board} is fetched too so callers can group the result by board id without
+     * initialising a proxy per row.
+     */
+    @Query("SELECT bm FROM BoardMember bm JOIN FETCH bm.user JOIN FETCH bm.board " +
+           "WHERE bm.board.id IN :boardIds")
+    List<BoardMember> findByBoardIdInWithUser(@Param("boardIds") List<Long> boardIds);
 
     @Query("SELECT bm.user.id FROM BoardMember bm WHERE bm.board.id = :boardId")
     List<Long> findUserIdsByBoardId(@Param("boardId") Long boardId);

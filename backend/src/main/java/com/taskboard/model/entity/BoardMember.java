@@ -6,6 +6,7 @@ import org.hibernate.annotations.CreationTimestamp;
 
 import java.io.Serializable;
 import java.time.LocalDateTime;
+import java.util.Comparator;
 
 /**
  * Join entity representing a user's membership in a board.
@@ -19,6 +20,15 @@ import java.time.LocalDateTime;
 @NoArgsConstructor
 @AllArgsConstructor
 public class BoardMember implements Serializable {
+
+    /**
+     * Presentation order for a board's member list: owner first, then alphabetically by username
+     * within a role. Requires the {@code user} association to be initialised.
+     */
+    public static final Comparator<BoardMember> MOST_PRIVILEGED_FIRST =
+            Comparator.comparing(BoardMember::getRole, BoardMemberRole.MOST_PRIVILEGED_FIRST)
+                    .thenComparing(member -> member.getUser().getUsername(),
+                            String.CASE_INSENSITIVE_ORDER);
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)

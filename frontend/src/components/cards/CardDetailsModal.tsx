@@ -28,8 +28,8 @@ export const CardDetailsModal: React.FC<CardDetailsModalProps> = ({ isOpen, onCl
 
   const { updateCard, deleteCard, loading, fetchBoard, currentBoard } = useBoardStore();
 
-  // Derive boardId from the current card's list → board
-  const boardId = currentBoard?.id;
+  // CardDTO carries its board id; fall back to the loaded board for optimistic/local cards.
+  const boardId = card.boardId ?? currentBoard?.id;
 
   const refreshLabels = useCallback(async () => {
     try {
@@ -55,7 +55,6 @@ export const CardDetailsModal: React.FC<CardDetailsModalProps> = ({ isOpen, onCl
       await updateCard(card.id, {
         title: title.trim(),
         description: description.trim() || undefined,
-        listId: card.listId,
         priority,
         dueDate: dueDate || undefined,
       });

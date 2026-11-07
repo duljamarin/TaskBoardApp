@@ -3,6 +3,7 @@ package com.taskboard.service;
 import com.taskboard.exception.ResourceNotFoundException;
 import com.taskboard.model.dto.request.CreateBoardRequest;
 import com.taskboard.model.dto.response.BoardDTO;
+import com.taskboard.model.dto.response.BoardMemberDTO;
 import com.taskboard.model.entity.*;
 import com.taskboard.repository.BoardMemberRepository;
 import com.taskboard.repository.BoardRepository;
@@ -17,6 +18,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
 
 /**
  * Service for board operations.
@@ -42,14 +45,18 @@ public class BoardService {
                 ? boardRepository.findAllByArchivedFalseWithLists()
                 : boardRepository.findByMemberUserIdAndArchivedFalseWithLists(userId);
 
-        // Batch-fetch cards for ALL boards in one query (fixes N+1)
-        if (!boards.isEmpty()) {
-            List<Long> boardIds = boards.stream().map(Board::getId).toList();
-            boardRepository.findListsWithCardsByBoardIds(boardIds);
+        if (boards.isEmpty()) {
+            return List.of();
         }
 
+        // Batch-fetch cards and members for ALL boards in one query each (fixes N+1)
+        List<Long> boardIds = boards.stream().map(Board::getId).toList();
+        boardRepository.findListsWithCardsByBoardIds(boardIds);
+        Map<Long, List<BoardMemberDTO>> membersByBoardId = membersByBoardId(boardIds);
+
         return boards.stream()
-                .map(BoardDTO::fromWithDetails)
+                .map(board -> BoardDTO.fromWithDetails(board,
+                        membersByBoardId.getOrDefault(board.getId(), List.of())))
                 .toList();
     }
 
@@ -66,7 +73,7 @@ public class BoardService {
             boardRepository.findCardsWithLabelsByBoardId(id);
         }
 
-        return BoardDTO.fromWithDetails(board);
+        return BoardDTO.fromWithDetails(board, members(id));
     }
 
     @CacheEvict(value = "boards", allEntries = true)
@@ -88,11 +95,12 @@ public class BoardService {
         board = boardRepository.save(board);
         log.info("Created board with id: {} for user: {}", board.getId(), owner.getUsername());
 
-        boardMemberRepository.save(BoardMember.builder()
+        BoardMember ownerMember = BoardMember.builder()
                 .board(board)
                 .user(owner)
                 .role(BoardMemberRole.OWNER)
-                .build());
+                .build();
+        boardMemberRepository.save(ownerMember);
 
         logBoardCreated(board);
 
@@ -105,7 +113,8 @@ public class BoardService {
                 .createdByUsername(owner.getUsername())
                 .build());
 
-        return BoardDTO.from(board);
+        // The owner is the board's only member at this point — no need to query for it.
+        return BoardDTO.fromWithMembers(board, List.of(BoardMemberDTO.from(ownerMember)));
     }
 
     @CacheEvict(value = "boards", allEntries = true)
@@ -138,7 +147,7 @@ public class BoardService {
                 .detail("board_name", board.getName())
                 .build());
 
-        return BoardDTO.from(board);
+        return BoardDTO.fromWithMembers(board, members(id));
     }
 
     @CacheEvict(value = "boards", allEntries = true)
@@ -161,6 +170,27 @@ public class BoardService {
                 .description(String.format("Board '%s' was archived", board.getName()))
                 .detail("board_name", board.getName())
                 .build());
+    }
+
+    /**
+     * Members of one board, most privileged role first then by username.
+     */
+    private List<BoardMemberDTO> members(Long boardId) {
+        return boardMemberRepository.findByBoardIdWithUser(boardId).stream()
+                .sorted(BoardMember.MOST_PRIVILEGED_FIRST)
+                .map(BoardMemberDTO::from)
+                .toList();
+    }
+
+    /**
+     * Members of several boards, keyed by board id, each list ordered as {@link #members(Long)}.
+     */
+    private Map<Long, List<BoardMemberDTO>> membersByBoardId(List<Long> boardIds) {
+        return boardMemberRepository.findByBoardIdInWithUser(boardIds).stream()
+                .sorted(BoardMember.MOST_PRIVILEGED_FIRST)
+                .collect(Collectors.groupingBy(
+                        member -> member.getBoard().getId(),
+                        Collectors.mapping(BoardMemberDTO::from, Collectors.toUnmodifiableList())));
     }
 
     private void logBoardCreated(Board board) {

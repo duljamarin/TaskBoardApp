@@ -1,5 +1,5 @@
 import api from './axios';
-import { Board, BoardMember, CreateBoardRequest } from '../types';
+import { ActivityLog, Board, BoardMember, CreateBoardRequest } from '../types';
 
 export const boardApi = {
   getAll: async (): Promise<Board[]> => {
@@ -26,6 +26,14 @@ export const boardApi = {
     await api.delete(`/boards/${id}`);
   },
 
+  /** Recent activity for a board (GET /api/v1/boards/{id}/activity). */
+  getActivity: async (boardId: number, limit = 20): Promise<ActivityLog[]> => {
+    const response = await api.get<ActivityLog[]>(`/boards/${boardId}/activity`, {
+      params: { limit },
+    });
+    return response.data;
+  },
+
   getMembers: async (boardId: number): Promise<BoardMember[]> => {
     const response = await api.get<BoardMember[]>(`/boards/${boardId}/members`);
     return response.data;
@@ -40,4 +48,3 @@ export const boardApi = {
     await api.delete(`/boards/${boardId}/members/${userId}`);
   },
 };
-

@@ -11,6 +11,7 @@ import com.taskboard.repository.BoardRepository;
 import com.taskboard.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -27,11 +28,19 @@ public class BoardMemberService {
 
     @Transactional(readOnly = true)
     public List<BoardMemberDTO> getMembers(Long boardId) {
-        return boardMemberRepository.findByBoardId(boardId).stream()
+        return boardMemberRepository.findByBoardIdWithUser(boardId).stream()
+                .sorted(BoardMember.MOST_PRIVILEGED_FIRST)
                 .map(BoardMemberDTO::from)
                 .toList();
     }
 
+    /**
+     * Add a member, or change the role of an existing one.
+     *
+     * <p>Evicts the {@code boards} cache: {@code BoardDTO} carries the member list, so a cached
+     * board would otherwise keep serving the membership as it was before this call.
+     */
+    @CacheEvict(value = "boards", allEntries = true)
     @Transactional
     public BoardMemberDTO addMember(Long boardId, Long userId, String role) {
         Board board = boardRepository.findByIdAndArchivedFalse(boardId)
@@ -64,6 +73,11 @@ public class BoardMemberService {
         return BoardMemberDTO.from(member);
     }
 
+    /**
+     * Remove a member. Evicts the {@code boards} cache for the reason given on
+     * {@link #addMember(Long, Long, String)}.
+     */
+    @CacheEvict(value = "boards", allEntries = true)
     @Transactional
     public void removeMember(Long boardId, Long userId) {
         BoardMember member = boardMemberRepository.findByBoardIdAndUserId(boardId, userId)
