@@ -5,7 +5,8 @@ import jakarta.validation.constraints.Size;
 import lombok.Builder;
 
 /**
- * Request object for creating a new board.
+ * Request object for creating a new board. The authenticated caller becomes the owner, so there is
+ * no {@code ownerId} to supply.
  */
 @Builder
 public record CreateBoardRequest(
@@ -17,12 +18,10 @@ public record CreateBoardRequest(
         @Size(max = 1000, message = "Description cannot exceed 1000 characters")
         String description,
 
-        String color,
-
-        Long ownerId
+        String color
 ) {
 
-    /** Applied when the client omits a colour. */
+    /** Applied when the client omits a colour, so the service never has to re-decide it. */
     public static final String DEFAULT_COLOR = "#3498db";
 
     public CreateBoardRequest {

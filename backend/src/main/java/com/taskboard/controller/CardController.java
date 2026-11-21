@@ -6,6 +6,7 @@ import com.taskboard.model.dto.request.UpdateCardRequest;
 import com.taskboard.model.dto.response.CardDTO;
 import com.taskboard.security.CurrentUser;
 import com.taskboard.security.UserPrincipal;
+import com.taskboard.service.CardMovementService;
 import com.taskboard.service.CardService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -28,6 +29,7 @@ import java.util.List;
 public class CardController {
 
     private final CardService cardService;
+    private final CardMovementService cardMovementService;
 
     /**
      * Get all cards in a list.
@@ -81,7 +83,7 @@ public class CardController {
             @Valid @RequestBody UpdateCardRequest request,
             @CurrentUser UserPrincipal currentUser) {
         log.info("PUT /api/v1/cards/{} - User: {} - Updating card", id, currentUser.getUsername());
-        CardDTO card = cardService.updateCard(id, request);
+        CardDTO card = cardService.updateCard(id, request, currentUser.id());
         return ResponseEntity.ok(card);
     }
 
@@ -97,7 +99,7 @@ public class CardController {
             @CurrentUser UserPrincipal currentUser) {
         log.info("POST /api/v1/cards/{}/move - User: {} - Moving card to list: {} position: {}",
                 id, currentUser.getUsername(), moveDTO.newListId(), moveDTO.newPosition());
-        CardDTO card = cardService.moveCard(id, moveDTO, currentUser.id());
+        CardDTO card = cardMovementService.moveCard(id, moveDTO, currentUser.id());
         return ResponseEntity.ok(card);
     }
 
@@ -109,8 +111,7 @@ public class CardController {
     @PreAuthorize("@authorizationService.canModifyCard(#id)")
     public ResponseEntity<Void> deleteCard(@PathVariable Long id, @CurrentUser UserPrincipal currentUser) {
         log.info("DELETE /api/v1/cards/{} - User: {} - Deleting card", id, currentUser.getUsername());
-        cardService.deleteCard(id);
+        cardService.deleteCard(id, currentUser.id());
         return ResponseEntity.noContent().build();
     }
 }
-

@@ -5,11 +5,16 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 import lombok.Builder;
 
-import java.time.LocalDateTime;
+import java.time.LocalDate;
 
 /**
- * Request object for updating an existing card.
- * Unlike {@link CreateCardRequest}, listId is not required (the card stays in its current list).
+ * Request object for updating an existing card. The card keeps its current list and position —
+ * use the move endpoint to relocate it.
+ *
+ * <p>PUT replaces the card's editable fields: every field here is applied as given, so omitting
+ * {@code assignedToId} or {@code dueDate} clears it rather than leaving the previous value in
+ * place. Previously {@code assignedToId == null} meant "keep" while {@code dueDate == null} meant
+ * "clear", which left no way to unassign a card at all.
  */
 @Builder
 public record UpdateCardRequest(
@@ -23,15 +28,12 @@ public record UpdateCardRequest(
 
         Priority priority,
 
-        String dueDate,
+        LocalDate dueDate,
 
         Long assignedToId
 ) {
 
-    /**
-     * The due date as a {@link LocalDateTime}, or {@code null} when none was supplied.
-     */
-    public LocalDateTime dueDateAsLocalDateTime() {
-        return DueDates.parse(dueDate);
+    public UpdateCardRequest {
+        priority = priority == null ? Priority.MEDIUM : priority;
     }
 }

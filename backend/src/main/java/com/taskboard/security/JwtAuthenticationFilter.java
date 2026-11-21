@@ -8,9 +8,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
-import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.web.authentication.WebAuthenticationDetailsSource;
-import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 import org.springframework.web.filter.OncePerRequestFilter;
 
@@ -18,10 +16,11 @@ import java.io.IOException;
 
 /**
  * JWT Authentication Filter that intercepts requests and validates JWT tokens.
- * Extracts and validates the JWT token from the Authorization header.
+ *
+ * <p>Only access tokens are accepted, and a user who has since been deactivated is rejected even
+ * while their token is still within its lifetime.
  */
 @Slf4j
-@Component
 @RequiredArgsConstructor
 public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
@@ -33,25 +32,41 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                                     HttpServletResponse response,
                                     FilterChain filterChain) throws ServletException, IOException {
         try {
-            String jwt = getJwtFromRequest(request);
-
-            if (StringUtils.hasText(jwt) && tokenProvider.validateToken(jwt)) {
-                Long userId = tokenProvider.getUserIdFromToken(jwt);
-
-                UserDetails userDetails = customUserDetailsService.loadUserById(userId);
-                UsernamePasswordAuthenticationToken authentication =
-                        new UsernamePasswordAuthenticationToken(
-                                userDetails, null, userDetails.getAuthorities());
-                authentication.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
-
-                SecurityContextHolder.getContext().setAuthentication(authentication);
-                log.debug("Set authentication for user: {}", userId);
-            }
+            authenticate(request);
         } catch (Exception ex) {
-            log.error("Could not set user authentication in security context", ex);
+            // Leave the context anonymous; the entry point turns that into a 401.
+            SecurityContextHolder.clearContext();
+            log.debug("Could not set user authentication in security context", ex);
         }
 
         filterChain.doFilter(request, response);
+    }
+
+    private void authenticate(HttpServletRequest request) {
+        String jwt = getJwtFromRequest(request);
+        if (!StringUtils.hasText(jwt)) {
+            return;
+        }
+
+        tokenProvider.parse(jwt, TokenType.ACCESS)
+                .flatMap(tokenProvider::userIdOf)
+                .ifPresent(userId -> {
+                    UserPrincipal principal = customUserDetailsService.loadUserById(userId);
+
+                    if (!principal.isEnabled()) {
+                        log.debug("Rejected token for deactivated user: {}", userId);
+                        return;
+                    }
+
+                    UsernamePasswordAuthenticationToken authentication =
+                            new UsernamePasswordAuthenticationToken(
+                                    principal, null, principal.getAuthorities());
+                    authentication.setDetails(
+                            new WebAuthenticationDetailsSource().buildDetails(request));
+
+                    SecurityContextHolder.getContext().setAuthentication(authentication);
+                    log.debug("Set authentication for user: {}", userId);
+                });
     }
 
     /**
@@ -68,4 +83,3 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         return null;
     }
 }
-

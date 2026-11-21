@@ -45,7 +45,7 @@ public class Notification implements Serializable {
 
     @Column(name = "is_read", nullable = false)
     @Builder.Default
-    private Boolean read = false;
+    private boolean read = false;
 
     @CreationTimestamp
     @Column(name = "created_at", updatable = false)

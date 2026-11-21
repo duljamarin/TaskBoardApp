@@ -15,7 +15,7 @@ public record UserDTO(
         String username,
         String email,
         String fullName,
-        Boolean active,
+        boolean active,
         List<String> roles,
         LocalDateTime createdAt,
         LocalDateTime updatedAt
@@ -34,7 +34,7 @@ public record UserDTO(
                 .username(user.getUsername())
                 .email(user.getEmail())
                 .fullName(user.getFullName())
-                .active(user.getActive())
+                .active(user.isActive())
                 .roles(user.getRoles().stream()
                         .map(role -> role.getName().name())
                         .toList())

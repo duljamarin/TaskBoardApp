@@ -42,8 +42,13 @@ public class User implements Serializable {
     @Column(name = "full_name", length = 100)
     private String fullName;
 
+    /**
+     * Primitive, so a NULL row cannot produce a NullPointerException at every usage site. The
+     * column is NOT NULL as of V14.
+     */
+    @Column(nullable = false)
     @Builder.Default
-    private Boolean active = true;
+    private boolean active = true;
 
     @ManyToMany(fetch = FetchType.EAGER)
     @JoinTable(
@@ -62,4 +67,3 @@ public class User implements Serializable {
     @Column(name = "updated_at")
     private LocalDateTime updatedAt;
 }
-

@@ -6,9 +6,23 @@ spring:
   jpa:
     show-sql: true
 
+  # Demo users and sample boards live here, not in the production migration path, so a real
+  # deployment never gets the well-known admin/admin123 account.
+  flyway:
+    locations: classpath:db/migration,classpath:db/dev-migration
+
+app:
+  jwt:
+    # Local-only fallback so `mvnw spring-boot:run -Dspring-boot.run.profiles=dev` works without
+    # setting an environment variable. Never used outside this profile.
+    secret: ${APP_JWT_SECRET:LocalDevelopmentOnlySecretKeyForJWTTokensMustBeAtLeast256BitsLongToSatisfyHS256}
+
 logging:
   level:
     com.taskboard: DEBUG
+    # Verbose SQL belongs here only: at TRACE the parameter binder logs every bound value,
+    # including password hashes and e-mail addresses.
     org.hibernate.SQL: DEBUG
-    org.hibernate.type.descriptor.sql.BasicBinder: TRACE
-
+    org.hibernate.orm.jdbc.bind: TRACE
+    org.springframework.amqp: DEBUG
+    org.flywaydb: DEBUG

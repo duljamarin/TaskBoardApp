@@ -1,7 +1,6 @@
 package com.taskboard.service;
 
 import com.taskboard.exception.ResourceNotFoundException;
-import com.taskboard.model.dto.request.CardMoveDTO;
 import com.taskboard.model.dto.request.CreateCardRequest;
 import com.taskboard.model.dto.request.UpdateCardRequest;
 import com.taskboard.model.dto.response.CardDTO;
@@ -20,7 +19,10 @@ import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Objects;
 
 /**
  * Service for card operations.
@@ -37,13 +39,12 @@ public class CardService {
     private final UserRepository userRepository;
     private final BoardMemberRepository boardMemberRepository;
     private final ActivityLogService activityLogService;
-    private final CardMovementService cardMovementService;
     private final ApplicationEventPublisher eventPublisher;
 
     @Transactional(readOnly = true)
     public List<CardDTO> getCardsByListId(Long listId) {
         log.debug("Fetching cards for list: {}", listId);
-        return cardRepository.findByListIdOrderByPositionAsc(listId).stream()
+        return cardRepository.findByListIdWithDetails(listId).stream()
                 .map(CardDTO::from)
                 .toList();
     }
@@ -64,10 +65,7 @@ public class CardService {
         BoardList list = listRepository.findById(request.listId())
                 .orElseThrow(() -> new ResourceNotFoundException("List", "id", request.listId()));
 
-        User assignedTo = null;
-        if (request.assignedToId() != null) {
-            assignedTo = userRepository.findById(request.assignedToId()).orElse(null);
-        }
+        User assignedTo = resolveAssignee(request.assignedToId());
 
         User creator = userRepository.findById(userId)
                 .orElseThrow(() -> new ResourceNotFoundException("User", "id", userId));
@@ -76,10 +74,14 @@ public class CardService {
         listRepository.findByIdForUpdate(request.listId())
                 .orElseThrow(() -> new ResourceNotFoundException("List", "id", request.listId()));
 
-        Integer position = request.position();
-        if (position == null) {
-            position = cardRepository.findMaxPositionByListId(request.listId()) + 1;
+        int cardCount = (int) cardRepository.countByListId(request.listId());
+        int position;
+        if (request.position() == null) {
+            position = cardCount;
         } else {
+            // Clamp rather than trust: a position past the end would leave a gap, and the shift
+            // queries assume a contiguous 0..n-1 range.
+            position = Math.min(request.position(), cardCount);
             cardRepository.incrementPositionsFrom(request.listId(), position);
         }
 
@@ -89,8 +91,8 @@ public class CardService {
                 .list(list)
                 .position(position)
                 .assignedTo(assignedTo)
-                .priority(request.priority() != null ? request.priority() : Priority.MEDIUM)
-                .dueDate(request.dueDateAsLocalDateTime())
+                .priority(request.priority())
+                .dueDate(atStartOfDay(request.dueDate()))
                 .build();
 
         card = cardRepository.save(card);
@@ -121,27 +123,27 @@ public class CardService {
         return cardDTO;
     }
 
+    /**
+     * Replace a card's editable fields.
+     *
+     * <p>Every field is applied as supplied — a null assignee unassigns the card — so the result
+     * depends only on the request, not on what the card happened to hold before.
+     */
     @CacheEvict(value = "boards", allEntries = true)
     @Transactional
-    public CardDTO updateCard(Long id, UpdateCardRequest request) {
+    public CardDTO updateCard(Long id, UpdateCardRequest request, Long actingUserId) {
         log.info("Updating card with id: {}", id);
 
         Card card = cardRepository.findByIdWithDetails(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Card", "id", id));
 
+        Long previousAssigneeId = card.getAssignedTo() != null ? card.getAssignedTo().getId() : null;
+
         card.setTitle(request.title());
         card.setDescription(request.description());
-
-        if (request.priority() != null) {
-            card.setPriority(request.priority());
-        }
-
-        card.setDueDate(request.dueDateAsLocalDateTime());
-
-        if (request.assignedToId() != null) {
-            User assignedTo = userRepository.findById(request.assignedToId()).orElse(null);
-            card.setAssignedTo(assignedTo);
-        }
+        card.setPriority(request.priority());
+        card.setDueDate(atStartOfDay(request.dueDate()));
+        card.setAssignedTo(resolveAssignee(request.assignedToId()));
 
         card = cardRepository.save(card);
         log.info("Updated card: {}", card.getTitle());
@@ -152,29 +154,33 @@ public class CardService {
 
         activityLogService.record(ActivityRecord.builder()
                 .board(card.getBoard())
-                .user(card.getAssignedTo())
+                .user(actor(actingUserId))
                 .type(ActivityType.CARD_UPDATED)
                 .description(String.format("Card '%s' was updated", card.getTitle()))
                 .detail("card_title", card.getTitle())
                 .build());
 
         CardDTO cardDTO = CardDTO.from(card);
+        Long newAssigneeId = card.getAssignedTo() != null ? card.getAssignedTo().getId() : null;
         eventPublisher.publishEvent(CardUpdatedAppEvent.builder()
                 .boardId(card.getBoard().getId())
+                .boardName(card.getBoard().getName())
+                .cardId(card.getId())
+                .cardTitle(card.getTitle())
+                .assignedToUserId(newAssigneeId)
+                // Only a change of assignee is worth notifying about, so the listener can tell a
+                // reassignment from an edit to the title.
+                .assigneeChanged(!Objects.equals(previousAssigneeId, newAssigneeId))
+                .updatedByUserId(actingUserId)
                 .cardDTO(cardDTO)
                 .build());
 
         return cardDTO;
     }
 
-    public CardDTO moveCard(Long id, CardMoveDTO moveDTO, Long userId) {
-        log.info("Delegating card move operation to CardMovementService");
-        return cardMovementService.moveCard(id, moveDTO, userId);
-    }
-
     @CacheEvict(value = "boards", allEntries = true)
     @Transactional
-    public void deleteCard(Long id) {
+    public void deleteCard(Long id, Long actingUserId) {
         log.info("Deleting card with id: {}", id);
 
         Card card = cardRepository.findByIdWithDetails(id)
@@ -186,6 +192,11 @@ public class CardService {
         Board board = card.getBoard();
         Long boardId = board.getId();
 
+        // Same lock the create and move paths take. Without it a concurrent insert computes its
+        // position from rows this transaction is about to renumber.
+        listRepository.findByIdForUpdate(listId)
+                .orElseThrow(() -> new ResourceNotFoundException("List", "id", listId));
+
         cardRepository.delete(card);
         cardRepository.decrementPositionsAfter(listId, deletedPosition);
 
@@ -193,6 +204,7 @@ public class CardService {
 
         activityLogService.record(ActivityRecord.builder()
                 .board(board)
+                .user(actor(actingUserId))
                 .type(ActivityType.CARD_DELETED)
                 .description(String.format("Card '%s' was deleted", cardTitle))
                 .detail("card_title", cardTitle)
@@ -203,6 +215,31 @@ public class CardService {
                 .cardId(id)
                 .listId(listId)
                 .build());
+    }
+
+    /**
+     * The assignee a request asks for.
+     *
+     * @throws ResourceNotFoundException if the id does not match a user — previously an unknown id
+     *                                   silently left the card unassigned
+     */
+    private User resolveAssignee(Long assignedToId) {
+        if (assignedToId == null) {
+            return null;
+        }
+        return userRepository.findById(assignedToId)
+                .orElseThrow(() -> new ResourceNotFoundException("User", "id", assignedToId));
+    }
+
+    /**
+     * The user an activity entry is attributed to, as a reference so logging costs no select.
+     */
+    private User actor(Long userId) {
+        return userId == null ? null : userRepository.getReferenceById(userId);
+    }
+
+    private static LocalDateTime atStartOfDay(LocalDate date) {
+        return date == null ? null : date.atStartOfDay();
     }
 
     private void ensureBoardMembership(Board board, User user) {

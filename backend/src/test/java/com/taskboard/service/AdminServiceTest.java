@@ -1,7 +1,9 @@
 package com.taskboard.service;
 
+import com.taskboard.exception.InvalidRequestException;
 import com.taskboard.exception.ResourceNotFoundException;
 import com.taskboard.model.dto.request.RoleAssignmentRequest;
+import com.taskboard.model.dto.response.RoleDTO;
 import com.taskboard.model.dto.response.UserDTO;
 import com.taskboard.model.entity.Role;
 import com.taskboard.model.entity.User;
@@ -73,7 +75,7 @@ class AdminServiceTest {
 
     @Test
     void getAllUsers_ShouldReturnAllUsers() {
-        when(userRepository.findAll()).thenReturn(List.of(testUser));
+        when(userRepository.findAllWithRoles()).thenReturn(List.of(testUser));
 
         List<UserDTO> result = adminService.getAllUsers();
 
@@ -84,7 +86,7 @@ class AdminServiceTest {
 
     @Test
     void getAllUsers_WhenNoUsers_ShouldReturnEmptyList() {
-        when(userRepository.findAll()).thenReturn(List.of());
+        when(userRepository.findAllWithRoles()).thenReturn(List.of());
 
         List<UserDTO> result = adminService.getAllUsers();
 
@@ -148,11 +150,11 @@ class AdminServiceTest {
     }
 
     @Test
-    void assignRole_WithUnknownRoleName_ShouldThrowIllegalArgumentException() {
+    void assignRole_WithUnknownRoleName_ShouldThrowInvalidRequestException() {
         when(userRepository.findById(1L)).thenReturn(Optional.of(testUser));
 
         assertThatThrownBy(() -> adminService.assignRole(1L, new RoleAssignmentRequest("ROLE_UNKNOWN")))
-                .isInstanceOf(IllegalArgumentException.class)
+                .isInstanceOf(InvalidRequestException.class)
                 .hasMessageContaining("Invalid role name");
     }
 
@@ -180,13 +182,13 @@ class AdminServiceTest {
     }
 
     @Test
-    void removeRole_LastRoleUser_ShouldThrowIllegalArgumentException() {
+    void removeRole_LastRoleUser_ShouldThrowInvalidRequestException() {
         // testUser has only ROLE_USER
         when(userRepository.findById(1L)).thenReturn(Optional.of(testUser));
         when(roleRepository.findByName(Role.RoleName.ROLE_USER)).thenReturn(Optional.of(roleUser));
 
         assertThatThrownBy(() -> adminService.removeRole(1L, "ROLE_USER"))
-                .isInstanceOf(IllegalArgumentException.class)
+                .isInstanceOf(InvalidRequestException.class)
                 .hasMessageContaining("Cannot remove the only role");
 
         verify(userRepository, never()).save(any());
@@ -209,7 +211,7 @@ class AdminServiceTest {
 
         UserDTO result = adminService.toggleUserStatus(1L);
 
-        assertThat(testUser.getActive()).isFalse();
+        assertThat(testUser.isActive()).isFalse();
         verify(userRepository).save(testUser);
     }
 
@@ -221,7 +223,7 @@ class AdminServiceTest {
 
         adminService.toggleUserStatus(1L);
 
-        assertThat(testUser.getActive()).isTrue();
+        assertThat(testUser.isActive()).isTrue();
     }
 
     @Test
@@ -238,10 +240,10 @@ class AdminServiceTest {
     void getAllRoles_ShouldReturnAllRoles() {
         when(roleRepository.findAll()).thenReturn(List.of(roleUser, roleAdmin));
 
-        List<Map<String, Object>> result = adminService.getAllRoles();
+        List<RoleDTO> result = adminService.getAllRoles();
 
         assertThat(result).hasSize(2);
-        assertThat(result).extracting(m -> m.get("name"))
+        assertThat(result).extracting(RoleDTO::name)
                 .containsExactlyInAnyOrder("ROLE_USER", "ROLE_ADMIN");
     }
 }

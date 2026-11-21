@@ -31,7 +31,7 @@ public record NotificationDTO(
                 .message(notification.getMessage())
                 .referenceId(notification.getReferenceId())
                 .referenceType(notification.getReferenceType())
-                .read(notification.getRead())
+                .read(notification.isRead())
                 .createdAt(notification.getCreatedAt())
                 .build();
     }

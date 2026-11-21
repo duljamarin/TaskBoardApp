@@ -2,10 +2,12 @@ package com.taskboard.service;
 
 import com.taskboard.exception.ResourceNotFoundException;
 import com.taskboard.model.dto.request.CreateListRequest;
+import com.taskboard.model.dto.request.UpdateListRequest;
 import com.taskboard.model.dto.response.ListDTO;
 import com.taskboard.model.entity.*;
 import com.taskboard.repository.BoardRepository;
 import com.taskboard.repository.ListRepository;
+import com.taskboard.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.cache.annotation.CacheEvict;
@@ -25,6 +27,7 @@ public class ListService {
 
     private final ListRepository listRepository;
     private final BoardRepository boardRepository;
+    private final UserRepository userRepository;
     private final ActivityLogService activityLogService;
 
     /**
@@ -60,7 +63,7 @@ public class ListService {
      */
     @CacheEvict(value = "boards", allEntries = true)
     @Transactional
-    public ListDTO createList(CreateListRequest request) {
+    public ListDTO createList(CreateListRequest request, Long actingUserId) {
         log.info("Creating new list: {} for board: {}", request.name(), request.boardId());
 
         Board board = boardRepository.findByIdAndArchivedFalse(request.boardId())
@@ -70,12 +73,14 @@ public class ListService {
         boardRepository.findByIdForUpdate(request.boardId())
                 .orElseThrow(() -> new ResourceNotFoundException("Board", "id", request.boardId()));
 
-        // Determine position
-        Integer position = request.position();
-        if (position == null) {
-            position = listRepository.findMaxPositionByBoardId(request.boardId()) + 1;
+        int listCount = (int) listRepository.countByBoardId(request.boardId());
+        int position;
+        if (request.position() == null) {
+            position = listCount;
         } else {
-            // Shift existing lists if inserting at specific position
+            // Clamped so a position past the end cannot leave a gap in the 0..n-1 range the
+            // shift queries rely on.
+            position = Math.min(request.position(), listCount);
             listRepository.incrementPositionsFrom(request.boardId(), position);
         }
 
@@ -90,6 +95,7 @@ public class ListService {
 
         activityLogService.record(ActivityRecord.builder()
                 .board(board)
+                .user(actor(actingUserId))
                 .type(ActivityType.LIST_CREATED)
                 .description(String.format("List '%s' was created", list.getName()))
                 .detail("list_name", list.getName())
@@ -100,22 +106,25 @@ public class ListService {
     }
 
     /**
-     * Update a list.
+     * Update a list's name and, if given, its position.
+     *
+     * <p>A position change renumbers the lists in between, so the board keeps a contiguous
+     * ordering. Setting the field without shifting its siblings — as this method used to do —
+     * left two lists claiming the same position.
      */
     @CacheEvict(value = "boards", allEntries = true)
     @Transactional
-    public ListDTO updateList(Long id, CreateListRequest request) {
+    public ListDTO updateList(Long id, UpdateListRequest request, Long actingUserId) {
         log.info("Updating list with id: {}", id);
 
         BoardList list = listRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("List", "id", id));
+        Long boardId = list.getBoard().getId();
 
         list.setName(request.name());
 
-        // Handle position change if specified
         if (request.position() != null && !request.position().equals(list.getPosition())) {
-            // Reorder logic would go here
-            list.setPosition(request.position());
+            reposition(list, boardId, request.position());
         }
 
         list = listRepository.save(list);
@@ -123,6 +132,7 @@ public class ListService {
 
         activityLogService.record(ActivityRecord.builder()
                 .board(list.getBoard())
+                .user(actor(actingUserId))
                 .type(ActivityType.LIST_UPDATED)
                 .description(String.format("List '%s' was updated", list.getName()))
                 .detail("list_name", list.getName())
@@ -136,7 +146,7 @@ public class ListService {
      */
     @CacheEvict(value = "boards", allEntries = true)
     @Transactional
-    public void deleteList(Long id) {
+    public void deleteList(Long id, Long actingUserId) {
         log.info("Deleting list with id: {}", id);
 
         BoardList list = listRepository.findById(id)
@@ -145,6 +155,11 @@ public class ListService {
         String listName = list.getName();
         Board board = list.getBoard();
         Integer deletedPosition = list.getPosition();
+
+        // Same board lock the create path takes, so a concurrent create cannot pick a position
+        // from rows this transaction is about to renumber.
+        boardRepository.findByIdForUpdate(board.getId())
+                .orElseThrow(() -> new ResourceNotFoundException("Board", "id", board.getId()));
 
         listRepository.delete(list);
 
@@ -155,6 +170,7 @@ public class ListService {
 
         activityLogService.record(ActivityRecord.builder()
                 .board(board)
+                .user(actor(actingUserId))
                 .type(ActivityType.LIST_DELETED)
                 .description(String.format("List '%s' was deleted", listName))
                 .detail("list_name", listName)
@@ -168,5 +184,34 @@ public class ListService {
     public long countAllLists() {
         return listRepository.count();
     }
-}
 
+    /**
+     * Move a list to {@code requestedPosition}, shifting everything in between.
+     */
+    private void reposition(BoardList list, Long boardId, int requestedPosition) {
+        // The board lock serializes this against other position changes on the same board.
+        boardRepository.findByIdForUpdate(boardId)
+                .orElseThrow(() -> new ResourceNotFoundException("Board", "id", boardId));
+
+        int oldPosition = list.getPosition();
+        int lastPosition = Math.max(0, (int) listRepository.countByBoardId(boardId) - 1);
+        int newPosition = Math.min(requestedPosition, lastPosition);
+        if (newPosition == oldPosition) {
+            return;
+        }
+
+        if (newPosition > oldPosition) {
+            listRepository.shiftDownBetween(boardId, oldPosition, newPosition);
+        } else {
+            listRepository.shiftUpBetween(boardId, oldPosition, newPosition);
+        }
+        list.setPosition(newPosition);
+    }
+
+    /**
+     * The user an activity entry is attributed to, as a reference so logging costs no select.
+     */
+    private User actor(Long userId) {
+        return userId == null ? null : userRepository.getReferenceById(userId);
+    }
+}

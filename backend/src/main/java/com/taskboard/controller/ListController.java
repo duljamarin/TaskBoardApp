@@ -1,6 +1,7 @@
 package com.taskboard.controller;
 
 import com.taskboard.model.dto.request.CreateListRequest;
+import com.taskboard.model.dto.request.UpdateListRequest;
 import com.taskboard.model.dto.response.ListDTO;
 import com.taskboard.security.CurrentUser;
 import com.taskboard.security.UserPrincipal;
@@ -64,7 +65,7 @@ public class ListController {
             @CurrentUser UserPrincipal currentUser) {
         log.info("POST /api/v1/lists - User: {} - Creating list: {} for board: {}",
                 currentUser.getUsername(), request.name(), request.boardId());
-        ListDTO list = listService.createList(request);
+        ListDTO list = listService.createList(request, currentUser.id());
         return ResponseEntity.status(HttpStatus.CREATED).body(list);
     }
 
@@ -76,10 +77,10 @@ public class ListController {
     @PreAuthorize("@authorizationService.canModifyList(#id)")
     public ResponseEntity<ListDTO> updateList(
             @PathVariable Long id,
-            @Valid @RequestBody CreateListRequest request,
+            @Valid @RequestBody UpdateListRequest request,
             @CurrentUser UserPrincipal currentUser) {
         log.info("PUT /api/v1/lists/{} - User: {} - Updating list", id, currentUser.getUsername());
-        ListDTO list = listService.updateList(id, request);
+        ListDTO list = listService.updateList(id, request, currentUser.id());
         return ResponseEntity.ok(list);
     }
 
@@ -91,8 +92,7 @@ public class ListController {
     @PreAuthorize("@authorizationService.canModifyList(#id)")
     public ResponseEntity<Void> deleteList(@PathVariable Long id, @CurrentUser UserPrincipal currentUser) {
         log.info("DELETE /api/v1/lists/{} - User: {} - Deleting list", id, currentUser.getUsername());
-        listService.deleteList(id);
+        listService.deleteList(id, currentUser.id());
         return ResponseEntity.noContent().build();
     }
 }
-

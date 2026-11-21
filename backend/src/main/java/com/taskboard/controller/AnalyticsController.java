@@ -1,15 +1,18 @@
 package com.taskboard.controller;
 
 import com.taskboard.messaging.consumer.AnalyticsConsumer;
+import com.taskboard.model.entity.Priority;
 import com.taskboard.service.ListService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.Set;
+import java.util.stream.Collectors;
 
 
 /**
@@ -24,7 +27,6 @@ public class AnalyticsController {
 
     private final AnalyticsConsumer analyticsConsumer;
     private final ListService listService;
-    private final StringRedisTemplate redisTemplate;
 
     /**
      * Get all analytics metrics.
@@ -68,10 +70,7 @@ public class AnalyticsController {
         return ResponseEntity.ok(Map.of(
                 "totalCreated", analyticsConsumer.getMetric("cards_created_total"),
                 "totalMoved", analyticsConsumer.getMetric("cards_moved_total"),
-                "priorityDistribution", Map.of(
-                        "low", analyticsConsumer.getMetric("cards_created_priority_low"),
-                        "medium", analyticsConsumer.getMetric("cards_created_priority_medium"),
-                        "high", analyticsConsumer.getMetric("cards_created_priority_high")),
+                "priorityDistribution", priorityDistribution(),
                 "timestamp", System.currentTimeMillis()));
     }
 
@@ -88,21 +87,34 @@ public class AnalyticsController {
     }
 
     /**
-     * Reset all analytics metrics in Redis.
+     * Reset all analytics metrics.
      *
-     * Supports both DELETE and GET for backward compatibility.
+     * <p>DELETE only and admin only: as a GET this was reachable by any authenticated user, and by
+     * anything that follows links — a prefetch or a crawler could wipe the metrics.
      */
-    @RequestMapping(value = "/reset", method = {RequestMethod.DELETE, RequestMethod.GET})
-    public ResponseEntity<Map<String, String>> resetMetrics() {
+    @DeleteMapping("/reset")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<Map<String, Object>> resetMetrics() {
         log.warn("Resetting all analytics metrics");
 
-        Set<String> keys = redisTemplate.keys("analytics:*");
-        if (keys != null && !keys.isEmpty()) {
-            redisTemplate.delete(keys);
-        }
+        long removed = analyticsConsumer.resetMetrics();
 
         return ResponseEntity.ok(Map.of(
                 "message", "All metrics have been reset",
-                "timestamp", String.valueOf(System.currentTimeMillis())));
+                "removed", removed,
+                "timestamp", System.currentTimeMillis()));
+    }
+
+    /**
+     * Counts per priority, derived from the enum so a new priority is included automatically.
+     */
+    private Map<String, Long> priorityDistribution() {
+        return Arrays.stream(Priority.values())
+                .collect(Collectors.toMap(
+                        priority -> priority.name().toLowerCase(),
+                        priority -> analyticsConsumer.getMetric(
+                                "cards_created_priority_" + priority.name().toLowerCase()),
+                        (a, b) -> a,
+                        LinkedHashMap::new));
     }
 }

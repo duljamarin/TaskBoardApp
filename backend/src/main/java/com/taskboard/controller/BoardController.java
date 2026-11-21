@@ -1,6 +1,7 @@
 package com.taskboard.controller;
 
 import com.taskboard.model.dto.request.CreateBoardRequest;
+import com.taskboard.model.dto.request.UpdateBoardRequest;
 import com.taskboard.model.dto.response.ActivityLogDTO;
 import com.taskboard.model.dto.response.BoardDTO;
 import com.taskboard.security.AuthorizationService;
@@ -9,11 +10,14 @@ import com.taskboard.security.UserPrincipal;
 import com.taskboard.service.ActivityLogService;
 import com.taskboard.service.BoardService;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -26,6 +30,7 @@ import java.util.List;
 @RestController
 @RequestMapping("/api/v1/boards")
 @RequiredArgsConstructor
+@Validated
 public class BoardController {
 
     private final BoardService boardService;
@@ -77,10 +82,10 @@ public class BoardController {
     @PreAuthorize("@authorizationService.canModifyBoard(#id)")
     public ResponseEntity<BoardDTO> updateBoard(
             @PathVariable Long id,
-            @Valid @RequestBody CreateBoardRequest request,
+            @Valid @RequestBody UpdateBoardRequest request,
             @CurrentUser UserPrincipal currentUser) {
         log.info("PUT /api/v1/boards/{} - User: {} - Updating board", id, currentUser.getUsername());
-        BoardDTO board = boardService.updateBoard(id, request);
+        BoardDTO board = boardService.updateBoard(id, request, currentUser.id());
         return ResponseEntity.ok(board);
     }
 
@@ -92,7 +97,7 @@ public class BoardController {
     @PreAuthorize("@authorizationService.canDeleteBoard(#id)")
     public ResponseEntity<Void> deleteBoard(@PathVariable Long id, @CurrentUser UserPrincipal currentUser) {
         log.info("DELETE /api/v1/boards/{} - User: {} - Deleting board", id, currentUser.getUsername());
-        boardService.deleteBoard(id);
+        boardService.deleteBoard(id, currentUser.id());
         return ResponseEntity.noContent().build();
     }
 
@@ -104,11 +109,10 @@ public class BoardController {
     @PreAuthorize("@authorizationService.canAccessBoard(#id)")
     public ResponseEntity<List<ActivityLogDTO>> getBoardActivity(
             @PathVariable Long id,
-            @RequestParam(defaultValue = "20") int limit,
+            @RequestParam(defaultValue = "20") @Min(1) @Max(100) int limit,
             @CurrentUser UserPrincipal currentUser) {
         log.info("GET /api/v1/boards/{}/activity - User: {} - Getting activity", id, currentUser.getUsername());
         List<ActivityLogDTO> activity = activityLogService.getRecentActivity(id, limit);
         return ResponseEntity.ok(activity);
     }
 }
-

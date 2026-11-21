@@ -18,7 +18,7 @@ public record BoardDTO(
         String color,
         Long ownerId,
         String ownerUsername,
-        Boolean archived,
+        boolean archived,
         List<ListDTO> lists,
         List<BoardMemberDTO> members,
         LocalDateTime createdAt,
@@ -74,7 +74,7 @@ public record BoardDTO(
                 .color(board.getColor())
                 .ownerId(board.getOwner() != null ? board.getOwner().getId() : null)
                 .ownerUsername(board.getOwner() != null ? board.getOwner().getUsername() : null)
-                .archived(board.getArchived())
+                .archived(board.isArchived())
                 .lists(lists)
                 .members(members)
                 .createdAt(board.getCreatedAt())

@@ -2,6 +2,7 @@ package com.taskboard.service;
 
 import com.taskboard.exception.ResourceNotFoundException;
 import com.taskboard.model.dto.request.CreateBoardRequest;
+import com.taskboard.model.dto.request.UpdateBoardRequest;
 import com.taskboard.model.dto.response.BoardDTO;
 import com.taskboard.model.dto.response.BoardMemberDTO;
 import com.taskboard.model.entity.*;
@@ -36,7 +37,7 @@ public class BoardService {
     private final ActivityLogService activityLogService;
     private final ApplicationEventPublisher eventPublisher;
 
-    @Cacheable(value = "boards", key = "'user:' + #userId")
+    @Cacheable(value = "boards", key = "'user:' + #userId + ':elevated:' + #isAdminOrModerator")
     @Transactional(readOnly = true)
     public List<BoardDTO> getAllBoards(Long userId, boolean isAdminOrModerator) {
         log.debug("Fetching boards for user {} (admin/mod: {})", userId, isAdminOrModerator);
@@ -87,7 +88,7 @@ public class BoardService {
         Board board = Board.builder()
                 .name(request.name())
                 .description(request.description())
-                .color(request.color() != null ? request.color() : "#3498db")
+                .color(request.color())
                 .owner(owner)
                 .archived(false)
                 .build();
@@ -102,7 +103,7 @@ public class BoardService {
                 .build();
         boardMemberRepository.save(ownerMember);
 
-        logBoardCreated(board);
+        logBoardCreated(board, owner);
 
         eventPublisher.publishEvent(BoardCreatedAppEvent.builder()
                 .boardId(board.getId())
@@ -119,7 +120,7 @@ public class BoardService {
 
     @CacheEvict(value = "boards", allEntries = true)
     @Transactional
-    public BoardDTO updateBoard(Long id, CreateBoardRequest request) {
+    public BoardDTO updateBoard(Long id, UpdateBoardRequest request, Long actingUserId) {
         log.info("Updating board with id: {}", id);
 
         Board board = boardRepository.findByIdAndArchivedFalse(id)
@@ -131,17 +132,12 @@ public class BoardService {
             board.setColor(request.color());
         }
 
-        if (request.ownerId() != null) {
-            User owner = userRepository.findById(request.ownerId()).orElse(null);
-            board.setOwner(owner);
-        }
-
         board = boardRepository.save(board);
         log.info("Updated board: {}", board.getName());
 
         activityLogService.record(ActivityRecord.builder()
                 .board(board)
-                .user(board.getOwner())
+                .user(actor(actingUserId))
                 .type(ActivityType.BOARD_UPDATED)
                 .description(String.format("Board '%s' was updated", board.getName()))
                 .detail("board_name", board.getName())
@@ -152,7 +148,7 @@ public class BoardService {
 
     @CacheEvict(value = "boards", allEntries = true)
     @Transactional
-    public void deleteBoard(Long id) {
+    public void deleteBoard(Long id, Long actingUserId) {
         log.info("Archiving board with id: {}", id);
 
         Board board = boardRepository.findByIdAndArchivedFalse(id)
@@ -165,11 +161,21 @@ public class BoardService {
 
         activityLogService.record(ActivityRecord.builder()
                 .board(board)
-                .user(board.getOwner())
+                .user(actor(actingUserId))
                 .type(ActivityType.BOARD_ARCHIVED)
                 .description(String.format("Board '%s' was archived", board.getName()))
                 .detail("board_name", board.getName())
                 .build());
+    }
+
+    /**
+     * The user an activity entry is attributed to.
+     *
+     * <p>A reference, not a fetch: the activity row only needs the foreign key, so this avoids a
+     * select on every logged action.
+     */
+    private User actor(Long userId) {
+        return userId == null ? null : userRepository.getReferenceById(userId);
     }
 
     /**
@@ -193,10 +199,10 @@ public class BoardService {
                         Collectors.mapping(BoardMemberDTO::from, Collectors.toUnmodifiableList())));
     }
 
-    private void logBoardCreated(Board board) {
+    private void logBoardCreated(Board board, User creator) {
         activityLogService.record(ActivityRecord.builder()
                 .board(board)
-                .user(board.getOwner())
+                .user(creator)
                 .type(ActivityType.BOARD_CREATED)
                 .description(String.format("Board '%s' was created", board.getName()))
                 .detail("board_name", board.getName())

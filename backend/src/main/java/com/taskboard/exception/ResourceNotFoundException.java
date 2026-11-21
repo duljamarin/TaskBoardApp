@@ -1,12 +1,11 @@
 package com.taskboard.exception;
 
-import org.springframework.http.HttpStatus;
-import org.springframework.web.bind.annotation.ResponseStatus;
-
 /**
  * Exception thrown when a requested resource is not found.
+ *
+ * <p>No {@code @ResponseStatus}: {@link GlobalExceptionHandler} maps it, and having both meant two
+ * places deciding the status and the body.
  */
-@ResponseStatus(HttpStatus.NOT_FOUND)
 public class ResourceNotFoundException extends RuntimeException {
 
     public ResourceNotFoundException(String message) {
@@ -21,4 +20,3 @@ public class ResourceNotFoundException extends RuntimeException {
         super(message, cause);
     }
 }
-

@@ -1,85 +1,43 @@
 package com.taskboard.controller;
 
-import com.taskboard.model.dto.request.CardMoveDTO;
-import com.taskboard.security.AuthorizationService;
 import com.taskboard.security.UserPrincipal;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.messaging.handler.annotation.DestinationVariable;
 import org.springframework.messaging.handler.annotation.MessageMapping;
-import org.springframework.messaging.handler.annotation.SendTo;
-import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.stereotype.Controller;
 
 import java.security.Principal;
-import java.time.LocalDateTime;
-import java.util.Map;
 
 /**
- * WebSocket controller for real-time board updates.
- * Handles STOMP messages for card movements and other real-time events.
- * All message handlers require authentication and board access.
+ * WebSocket controller for inbound STOMP messages.
+ *
+ * <p>Board state is never mutated or broadcast from here. Clients change state over REST, and the
+ * server broadcasts the committed result from {@code BoardEventListener}; a handler that echoed
+ * client-supplied moves back to the board topic would let any member fabricate updates for
+ * everyone else.
+ *
+ * <p>Subscription authorization happens in the inbound channel interceptor — see
+ * {@code WebSocketConfig} — because SUBSCRIBE frames never reach these methods.
  */
 @Slf4j
 @Controller
 @RequiredArgsConstructor
 public class WebSocketController {
 
-    private final SimpMessagingTemplate messagingTemplate;
-    private final AuthorizationService authorizationService;
-
     /**
-     * Handle card move messages from clients.
-     * Broadcasts the move to all subscribers of the board topic.
-     * Requires access to the board.
-     */
-    @MessageMapping("/board/{boardId}/card-move")
-    @SendTo("/topic/board/{boardId}")
-    public Map<String, Object> handleCardMove(
-            @DestinationVariable Long boardId,
-            CardMoveDTO moveDTO,
-            Principal principal) {
-
-        UserPrincipal user = extractUserPrincipal(principal);
-        authorizationService.requireBoardAccess(boardId, user);
-
-        log.info("WebSocket: Card move received for board {} from user {} - newListId: {}, newPosition: {}",
-                boardId, user.getUsername(), moveDTO.newListId(), moveDTO.newPosition());
-
-        return Map.of(
-                "type", "CARD_MOVE_BROADCAST",
-                "boardId", boardId,
-                "newListId", moveDTO.newListId(),
-                "newPosition", moveDTO.newPosition(),
-                "userId", user.id(),
-                "username", user.getUsername(),
-                "timestamp", LocalDateTime.now());
-    }
-
-    /**
-     * Handle board subscription notifications.
-     * Requires access to the board.
+     * Acknowledges a client's board subscription. Nothing is broadcast: the client already has its
+     * own subscription to the board topic by the time this arrives.
      */
     @MessageMapping("/board/{boardId}/subscribe")
-    @SendTo("/topic/board/{boardId}")
-    public Map<String, Object> handleBoardSubscription(
+    public void handleBoardSubscription(
             @DestinationVariable Long boardId,
             Principal principal) {
 
         UserPrincipal user = extractUserPrincipal(principal);
-        authorizationService.requireBoardAccess(boardId, user);
-
-        log.info("WebSocket: User {} subscribed to board {}", user.getUsername(), boardId);
-
-        return Map.of(
-                "type", "SUBSCRIPTION_ACK",
-                "boardId", boardId,
-                "message", "Successfully subscribed to board updates",
-                "userId", user.id(),
-                "username", user.getUsername(),
-                "timestamp", LocalDateTime.now());
+        log.debug("WebSocket: user {} acknowledged subscription to board {}", user.id(), boardId);
     }
 
     /**

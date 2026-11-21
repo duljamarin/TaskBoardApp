@@ -6,7 +6,6 @@ import com.taskboard.security.UserPrincipal;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.ResponseEntity;
-import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -15,7 +14,7 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.List;
 
 /**
- * REST Controller for user profile and authentication testing.
+ * REST Controller for user profile and lookups.
  */
 @Slf4j
 @RestController
@@ -26,13 +25,12 @@ public class UserController {
     private final UserRepository userRepository;
 
     /**
-     * List all active users (id, username, fullName) for assignment dropdowns.
+     * List active users (id, username, fullName) for assignment dropdowns.
      */
     @GetMapping
     public ResponseEntity<List<UserSummary>> listUsers() {
-        List<UserSummary> users = userRepository.findAll().stream()
-                .filter(u -> Boolean.TRUE.equals(u.getActive()))
-                .map(u -> new UserSummary(u.getId(), u.getUsername(), u.getFullName()))
+        List<UserSummary> users = userRepository.findActiveSummaries().stream()
+                .map(user -> new UserSummary(user.getId(), user.getUsername(), user.getFullName()))
                 .toList();
         return ResponseEntity.ok(users);
     }
@@ -57,19 +55,6 @@ public class UserController {
         );
 
         return ResponseEntity.ok(response);
-    }
-
-    /**
-     * Admin only endpoint for testing authorization.
-     *
-     * @param currentUser the authenticated user
-     * @return ResponseEntity with admin message
-     */
-    @GetMapping("/admin")
-    @PreAuthorize("hasRole('ADMIN')")
-    public ResponseEntity<String> adminEndpoint(@CurrentUser UserPrincipal currentUser) {
-        log.info("Admin endpoint accessed by: {}", currentUser.getUsername());
-        return ResponseEntity.ok("Hello Admin: " + currentUser.getUsername());
     }
 
     /**

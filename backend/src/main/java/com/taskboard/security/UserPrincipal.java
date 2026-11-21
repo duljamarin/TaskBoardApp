@@ -22,29 +22,58 @@ public record UserPrincipal(
         String username,
         String email,
         String password,
-        Boolean active,
+        boolean active,
         Collection<? extends GrantedAuthority> authorities
 ) implements UserDetails {
 
     /**
-     * Create UserPrincipal from User entity.
+     * Create UserPrincipal from User entity, carrying the password hash.
+     *
+     * <p>Only for the password-login path, where {@code DaoAuthenticationProvider} needs the hash
+     * to compare against. Everything else should use {@link #withoutCredentials(User)} so the hash
+     * never reaches the security context.
      *
      * @param user the user entity
      * @return UserPrincipal instance
      */
     public static UserPrincipal create(User user) {
-        List<GrantedAuthority> authorities = user.getRoles().stream()
-                .map(role -> (GrantedAuthority) new SimpleGrantedAuthority(role.getName().name()))
-                .toList();
-
         return new UserPrincipal(
                 user.getId(),
                 user.getUsername(),
                 user.getEmail(),
                 user.getPassword(),
-                user.getActive(),
-                authorities
+                user.isActive(),
+                authoritiesOf(user)
         );
+    }
+
+    /**
+     * Create UserPrincipal from User entity with no password hash.
+     *
+     * <p>Used once a request is already authenticated (a verified JWT, a STOMP session), where the
+     * hash would only sit in the security context waiting to be leaked by a log line or a
+     * serialized session. A record cannot implement {@code CredentialsContainer} usefully, since
+     * its {@code eraseCredentials()} returns void and the fields are final, so the hash is left
+     * out at construction instead.
+     *
+     * @param user the user entity
+     * @return UserPrincipal instance whose {@code password} is {@code null}
+     */
+    public static UserPrincipal withoutCredentials(User user) {
+        return new UserPrincipal(
+                user.getId(),
+                user.getUsername(),
+                user.getEmail(),
+                null,
+                user.isActive(),
+                authoritiesOf(user)
+        );
+    }
+
+    private static List<GrantedAuthority> authoritiesOf(User user) {
+        return user.getRoles().stream()
+                .map(role -> (GrantedAuthority) new SimpleGrantedAuthority(role.getName().name()))
+                .toList();
     }
 
     @Override
@@ -64,6 +93,6 @@ public record UserPrincipal(
 
     @Override
     public boolean isEnabled() {
-        return active != null && active;
+        return active;
     }
 }

@@ -1,26 +1,21 @@
 package com.taskboard;
 
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
-import org.springframework.cache.annotation.EnableCaching;
+import org.springframework.scheduling.annotation.EnableScheduling;
 
 /**
  * Main entry point for the TaskBoard application.
  * A real-time task board system with WebSocket support, Redis caching, and RabbitMQ messaging.
+ *
+ * <p>Scheduling is enabled for the outbox relay, which drains recorded integration events to the
+ * message bus.
  */
-@Slf4j
 @SpringBootApplication
-@EnableCaching
+@EnableScheduling
 public class TaskBoardApplication {
 
     public static void main(String[] args) {
         SpringApplication.run(TaskBoardApplication.class, args);
-        log.info("==============================================");
-        log.info("  TaskBoard Application Started Successfully  ");
-        log.info("  Server running at: http://localhost:8080    ");
-        log.info("  RabbitMQ UI: http://localhost:15672         ");
-        log.info("==============================================");
     }
 }
-

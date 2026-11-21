@@ -165,6 +165,19 @@ public class AuthorizationService {
                 || boardMemberRepository.existsByBoardIdAndUserId(boardId, user.id());
     }
 
+    /**
+     * Overload for WebSocket handlers where SecurityContextHolder is not populated.
+     *
+     * <p>Returns {@code false} for a card that does not exist, rather than throwing: a subscription
+     * to a stale card id should be refused, not turned into an error frame.
+     */
+    @Transactional(readOnly = true)
+    public boolean canAccessCard(Long cardId, UserPrincipal user) {
+        return cardRepository.findBoardIdByCardId(cardId)
+                .filter(boardId -> canAccessBoard(boardId, user))
+                .isPresent();
+    }
+
     public void requireBoardAccess(Long boardId) {
         if (!canAccessBoard(boardId)) {
             throw new AccessDeniedException("You do not have permission to access this board");

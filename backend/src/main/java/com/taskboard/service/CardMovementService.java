@@ -1,5 +1,6 @@
 package com.taskboard.service;
 
+import com.taskboard.exception.InvalidRequestException;
 import com.taskboard.exception.ResourceNotFoundException;
 import com.taskboard.model.dto.request.CardMoveDTO;
 import com.taskboard.model.dto.response.CardDTO;
@@ -49,19 +50,28 @@ public class CardMovementService {
 
         validateMove(card, newList);
 
-        lockLists(card.getList().getId(), newList.getId());
-
         Long oldListId = card.getList().getId();
         String oldListName = card.getList().getName();
-        Integer oldPosition = card.getPosition();
+        int oldPosition = card.getPosition();
 
-        if (oldListId.equals(moveDTO.newListId())) {
-            moveWithinSameList(card, moveDTO.newPosition());
+        lockLists(oldListId, newList.getId());
+
+        boolean sameList = oldListId.equals(newList.getId());
+        int newPosition = clampPosition(moveDTO.newPosition(), newList.getId(), sameList);
+
+        if (sameList) {
+            moveWithinSameList(oldListId, oldPosition, newPosition);
         } else {
-            moveToDifferentList(card, newList, moveDTO.newPosition());
+            moveToDifferentList(oldListId, oldPosition, newList.getId(), newPosition);
         }
 
+        // The shift queries clear the persistence context, so re-read the card before mutating it.
+        card = cardRepository.findByIdWithDetails(cardId)
+                .orElseThrow(() -> new ResourceNotFoundException("Card", "id", cardId));
+        card.setList(newList);
+        card.setPosition(newPosition);
         card = cardRepository.save(card);
+
         log.info("Moved card '{}' from '{}' to '{}'", card.getTitle(), oldListName, newList.getName());
 
         logCardMoved(card, oldListName, mover);
@@ -98,34 +108,34 @@ public class CardMovementService {
 
     private void validateMove(Card card, BoardList targetList) {
         if (!card.getList().getBoard().getId().equals(targetList.getBoard().getId())) {
-            throw new IllegalArgumentException("Cannot move card to a list on a different board");
+            throw new InvalidRequestException("Cannot move card to a list on a different board");
         }
     }
 
-    private void moveWithinSameList(Card card, Integer newPosition) {
-        Integer oldPosition = card.getPosition();
-        Long listId = card.getList().getId();
-
-        if (oldPosition < newPosition) {
-            cardRepository.decrementPositionsAfter(listId, oldPosition);
-            cardRepository.incrementPositionsFrom(listId, newPosition);
-        } else if (oldPosition > newPosition) {
-            cardRepository.incrementPositionsFrom(listId, newPosition);
-            cardRepository.decrementPositionsAfter(listId, oldPosition);
-        }
-
-        card.setPosition(newPosition);
+    /**
+     * The requested position, clamped to the target list's valid range.
+     *
+     * <p>Within the same list the card already occupies a slot, so the last valid index is
+     * {@code count - 1}; moving into another list adds one, so it is {@code count}. An
+     * unclamped position past the end would leave a gap and break the shift arithmetic.
+     */
+    private int clampPosition(int requested, Long targetListId, boolean sameList) {
+        int count = (int) cardRepository.countByListId(targetListId);
+        int lastIndex = sameList ? Math.max(0, count - 1) : count;
+        return Math.min(Math.max(requested, 0), lastIndex);
     }
 
-    private void moveToDifferentList(Card card, BoardList newList, Integer newPosition) {
-        Long oldListId = card.getList().getId();
-        Integer oldPosition = card.getPosition();
+    private void moveWithinSameList(Long listId, int oldPosition, int newPosition) {
+        if (newPosition > oldPosition) {
+            cardRepository.shiftDownBetween(listId, oldPosition, newPosition);
+        } else if (newPosition < oldPosition) {
+            cardRepository.shiftUpBetween(listId, oldPosition, newPosition);
+        }
+    }
 
+    private void moveToDifferentList(Long oldListId, int oldPosition, Long newListId, int newPosition) {
         cardRepository.decrementPositionsAfter(oldListId, oldPosition);
-        cardRepository.incrementPositionsFrom(newList.getId(), newPosition);
-
-        card.setList(newList);
-        card.setPosition(newPosition);
+        cardRepository.incrementPositionsFrom(newListId, newPosition);
     }
 
     private void logCardMoved(Card card, String fromListName, User mover) {

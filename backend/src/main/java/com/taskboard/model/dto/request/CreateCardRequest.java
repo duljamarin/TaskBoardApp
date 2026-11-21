@@ -1,12 +1,13 @@
 package com.taskboard.model.dto.request;
 
 import com.taskboard.model.entity.Priority;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import lombok.Builder;
 
-import java.time.LocalDateTime;
+import java.time.LocalDate;
 
 /**
  * Request object for creating a new card.
@@ -24,27 +25,17 @@ public record CreateCardRequest(
         @NotNull(message = "List ID is required")
         Long listId,
 
+        @Min(value = 0, message = "Position cannot be negative")
         Integer position,
 
         Priority priority,
 
-        /*
-         * Due date for the card, as a date-only string from the frontend ("yyyy-MM-dd").
-         * Converted to a {@link LocalDateTime} by {@link #dueDateAsLocalDateTime()}.
-         */
-        String dueDate,
+        LocalDate dueDate,
 
         Long assignedToId
 ) {
 
     public CreateCardRequest {
         priority = priority == null ? Priority.MEDIUM : priority;
-    }
-
-    /**
-     * The due date as a {@link LocalDateTime}, or {@code null} when none was supplied.
-     */
-    public LocalDateTime dueDateAsLocalDateTime() {
-        return DueDates.parse(dueDate);
     }
 }

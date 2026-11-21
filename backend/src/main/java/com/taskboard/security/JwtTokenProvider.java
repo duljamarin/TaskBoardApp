@@ -11,15 +11,21 @@ import org.springframework.stereotype.Component;
 import javax.crypto.SecretKey;
 import java.nio.charset.StandardCharsets;
 import java.util.Date;
+import java.util.Optional;
 import java.util.stream.Collectors;
 
 /**
  * JWT Token Provider for generating and validating JWT tokens.
- * Handles token creation, parsing, and validation.
+ *
+ * <p>Access and refresh tokens are distinguished by a {@code typ} claim and callers must say
+ * which kind they expect — see {@link TokenType}.
  */
 @Slf4j
 @Component
 public class JwtTokenProvider {
+
+    /** Claim carrying the {@link TokenType}. */
+    private static final String TYPE_CLAIM = "typ";
 
     private final SecretKey secretKey;
     private final long jwtExpirationMs;
@@ -43,10 +49,10 @@ public class JwtTokenProvider {
     }
 
     /**
-     * Generate JWT token from authentication.
+     * Generate an access token from an authentication.
      *
      * @param authentication the authentication object
-     * @return JWT token string
+     * @return JWT access token string
      */
     public String generateToken(Authentication authentication) {
         UserPrincipal userPrincipal = (UserPrincipal) authentication.getPrincipal();
@@ -60,6 +66,7 @@ public class JwtTokenProvider {
 
         return Jwts.builder()
                 .subject(Long.toString(userPrincipal.id()))
+                .claim(TYPE_CLAIM, TokenType.ACCESS.claimValue())
                 .claim("username", userPrincipal.getUsername())
                 .claim("email", userPrincipal.email())
                 .claim("roles", roles)
@@ -70,7 +77,7 @@ public class JwtTokenProvider {
     }
 
     /**
-     * Generate refresh token.
+     * Generate a refresh token.
      *
      * @param authentication the authentication object
      * @return refresh token string
@@ -83,6 +90,7 @@ public class JwtTokenProvider {
 
         return Jwts.builder()
                 .subject(Long.toString(userPrincipal.id()))
+                .claim(TYPE_CLAIM, TokenType.REFRESH.claimValue())
                 .issuedAt(now)
                 .expiration(expiryDate)
                 .signWith(secretKey)
@@ -90,46 +98,52 @@ public class JwtTokenProvider {
     }
 
     /**
-     * Get user ID from JWT token.
+     * Parse and verify a token, requiring it to be of the given kind.
      *
-     * @param token the JWT token
-     * @return user ID
+     * <p>A single parse, so callers do not verify the signature twice to read one claim.
+     *
+     * @return the claims, or empty if the token is unreadable, expired, or of the wrong kind
      */
-    public Long getUserIdFromToken(String token) {
-        Claims claims = Jwts.parser()
-                .verifyWith(secretKey)
-                .build()
-                .parseSignedClaims(token)
-                .getPayload();
+    public Optional<Claims> parse(String token, TokenType expectedType) {
+        try {
+            Claims claims = Jwts.parser()
+                    .verifyWith(secretKey)
+                    .build()
+                    .parseSignedClaims(token)
+                    .getPayload();
 
-        return Long.parseLong(claims.getSubject());
+            String actualType = claims.get(TYPE_CLAIM, String.class);
+            if (!expectedType.claimValue().equals(actualType)) {
+                log.debug("Rejected token: expected typ={} but found typ={}",
+                        expectedType.claimValue(), actualType);
+                return Optional.empty();
+            }
+            return Optional.of(claims);
+        } catch (SecurityException ex) {
+            log.debug("Invalid JWT signature: {}", ex.getMessage());
+        } catch (MalformedJwtException ex) {
+            log.debug("Invalid JWT token: {}", ex.getMessage());
+        } catch (ExpiredJwtException ex) {
+            log.debug("Expired JWT token: {}", ex.getMessage());
+        } catch (UnsupportedJwtException ex) {
+            log.debug("Unsupported JWT token: {}", ex.getMessage());
+        } catch (IllegalArgumentException ex) {
+            log.debug("JWT claims string is empty: {}", ex.getMessage());
+        }
+        return Optional.empty();
     }
 
     /**
-     * Validate JWT token.
+     * The user id a verified token belongs to.
      *
-     * @param authToken the JWT token
-     * @return true if valid, false otherwise
+     * @return the user id, or empty if the subject is not a number
      */
-    public boolean validateToken(String authToken) {
+    public Optional<Long> userIdOf(Claims claims) {
         try {
-            Jwts.parser()
-                    .verifyWith(secretKey)
-                    .build()
-                    .parseSignedClaims(authToken);
-            return true;
-        } catch (SecurityException ex) {
-            log.error("Invalid JWT signature: {}", ex.getMessage());
-        } catch (MalformedJwtException ex) {
-            log.error("Invalid JWT token: {}", ex.getMessage());
-        } catch (ExpiredJwtException ex) {
-            log.error("Expired JWT token: {}", ex.getMessage());
-        } catch (UnsupportedJwtException ex) {
-            log.error("Unsupported JWT token: {}", ex.getMessage());
-        } catch (IllegalArgumentException ex) {
-            log.error("JWT claims string is empty: {}", ex.getMessage());
+            return Optional.of(Long.parseLong(claims.getSubject()));
+        } catch (NumberFormatException ex) {
+            log.debug("JWT subject is not a user id: {}", claims.getSubject());
+            return Optional.empty();
         }
-        return false;
     }
 }
-

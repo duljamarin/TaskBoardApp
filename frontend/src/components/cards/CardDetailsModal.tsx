@@ -57,6 +57,9 @@ export const CardDetailsModal: React.FC<CardDetailsModalProps> = ({ isOpen, onCl
         description: description.trim() || undefined,
         priority,
         dueDate: dueDate || undefined,
+        // PUT replaces the card, so the current assignee has to be sent back or the
+        // card would be unassigned by an edit to its title.
+        assignedToId: card.assignedToId,
       });
       setIsEditing(false);
     } catch (err: any) {

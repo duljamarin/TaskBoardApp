@@ -1,73 +1,113 @@
 package com.taskboard.messaging.producer;
 
-import com.taskboard.model.event.BoardCreatedEvent;
-import com.taskboard.model.event.CardCreatedEvent;
-import com.taskboard.model.event.CardMovedEvent;
-import com.taskboard.model.event.CommentAddedEvent;
 import com.taskboard.model.event.DomainEvent;
+import com.taskboard.model.event.DomainEventKind;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.amqp.rabbit.connection.CorrelationData;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
+import java.time.Duration;
+import java.util.EnumMap;
 import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 
 /**
- * Event publisher for sending messages to RabbitMQ.
+ * Sends domain events to RabbitMQ.
  *
- * <p>Each event type is registered once against its exchange and routing key; {@link #publish}
- * then looks the destination up, so adding an event type means adding a single registry entry
- * rather than another publish method.
+ * <p>Each event kind is registered once against its exchange and routing key, so adding an event
+ * type means adding a single registry entry rather than another publish method.
+ *
+ * <p>Publishing waits for the broker's confirm before returning. {@code convertAndSend} on its own
+ * only hands the message to the client library, so it succeeds even when the broker never accepts
+ * it; the outbox relay needs a real answer before it marks a row delivered.
+ *
+ * <p>Failures propagate. The relay is the only caller and needs to know, so the row stays pending
+ * and is retried — logging and swallowing is what made lost events invisible.
  */
 @Slf4j
 @Component
 public class EventPublisher {
 
-    /** Where an event type is sent. */
+    /** Where an event kind is sent. */
     private record Destination(String exchange, String routingKey) {}
 
     private final RabbitTemplate rabbitTemplate;
+    private final Duration confirmTimeout;
 
     /** Immutable routing registry, built once at construction. */
-    private final Map<Class<? extends DomainEvent>, Destination> routes;
+    private final Map<DomainEventKind, Destination> routes;
 
     public EventPublisher(
             RabbitTemplate rabbitTemplate,
-            @Value("${taskboard.rabbitmq.exchange.card-events:taskboard.card.events}") String cardEventsExchange,
-            @Value("${taskboard.rabbitmq.exchange.board-events:taskboard.board.events}") String boardEventsExchange,
-            @Value("${taskboard.rabbitmq.routing-key.card-moved:card.moved}") String cardMovedRoutingKey,
-            @Value("${taskboard.rabbitmq.routing-key.card-created:card.created}") String cardCreatedRoutingKey,
-            @Value("${taskboard.rabbitmq.routing-key.board-created:board.created}") String boardCreatedRoutingKey,
-            @Value("${taskboard.rabbitmq.routing-key.comment-added:comment.added}") String commentAddedRoutingKey) {
+            @Value("${taskboard.rabbitmq.confirm-timeout:PT5S}") Duration confirmTimeout,
+            @Value("${taskboard.rabbitmq.exchange.card-events}") String cardEventsExchange,
+            @Value("${taskboard.rabbitmq.exchange.board-events}") String boardEventsExchange,
+            @Value("${taskboard.rabbitmq.routing-key.card-moved}") String cardMovedRoutingKey,
+            @Value("${taskboard.rabbitmq.routing-key.card-created}") String cardCreatedRoutingKey,
+            @Value("${taskboard.rabbitmq.routing-key.board-created}") String boardCreatedRoutingKey,
+            @Value("${taskboard.rabbitmq.routing-key.comment-added}") String commentAddedRoutingKey) {
 
         this.rabbitTemplate = rabbitTemplate;
-        this.routes = Map.of(
-                CardMovedEvent.class, new Destination(cardEventsExchange, cardMovedRoutingKey),
-                CardCreatedEvent.class, new Destination(cardEventsExchange, cardCreatedRoutingKey),
-                CommentAddedEvent.class, new Destination(cardEventsExchange, commentAddedRoutingKey),
-                BoardCreatedEvent.class, new Destination(boardEventsExchange, boardCreatedRoutingKey));
+        this.confirmTimeout = confirmTimeout;
+
+        Map<DomainEventKind, Destination> destinations = new EnumMap<>(DomainEventKind.class);
+        destinations.put(DomainEventKind.CARD_MOVED,
+                new Destination(cardEventsExchange, cardMovedRoutingKey));
+        destinations.put(DomainEventKind.CARD_CREATED,
+                new Destination(cardEventsExchange, cardCreatedRoutingKey));
+        destinations.put(DomainEventKind.COMMENT_ADDED,
+                new Destination(cardEventsExchange, commentAddedRoutingKey));
+        destinations.put(DomainEventKind.BOARD_CREATED,
+                new Destination(boardEventsExchange, boardCreatedRoutingKey));
+        this.routes = Map.copyOf(destinations);
     }
 
     /**
-     * Publish a domain event to its registered exchange.
+     * Publish a domain event to its registered exchange and wait for the broker to confirm it.
      *
-     * <p>Failures are logged and swallowed: messaging is a side effect and must not fail the
-     * originating request.
+     * @throws IllegalStateException if the kind has no destination, or the broker rejected the
+     *                               message or did not confirm within the timeout
      */
     public void publish(DomainEvent event) {
-        Destination destination = routes.get(event.getClass());
+        DomainEventKind kind = DomainEventKind.of(event);
+        Destination destination = routes.get(kind);
         if (destination == null) {
-            log.error("No RabbitMQ destination registered for event type: {}", event.getClass().getName());
-            return;
+            throw new IllegalStateException("No RabbitMQ destination registered for " + kind);
         }
 
+        log.debug("Publishing {}: exchange={} routingKey={}",
+                kind, destination.exchange(), destination.routingKey());
+
+        CorrelationData correlation = new CorrelationData(UUID.randomUUID().toString());
+        rabbitTemplate.convertAndSend(
+                destination.exchange(), destination.routingKey(), event, correlation);
+        awaitConfirm(kind, correlation);
+    }
+
+    private void awaitConfirm(DomainEventKind kind, CorrelationData correlation) {
+        CorrelationData.Confirm confirm;
         try {
-            log.info("Publishing {}: exchange={} routingKey={}",
-                    event.getClass().getSimpleName(), destination.exchange(), destination.routingKey());
-            rabbitTemplate.convertAndSend(destination.exchange(), destination.routingKey(), event);
-            log.debug("Published {}: {}", event.getClass().getSimpleName(), event);
+            confirm = correlation.getFuture()
+                    .get(confirmTimeout.toMillis(), TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Interrupted awaiting broker confirm for " + kind, e);
         } catch (Exception e) {
-            log.error("Failed to publish {}: {}", event.getClass().getSimpleName(), e.getMessage(), e);
+            throw new IllegalStateException("No broker confirm for " + kind + " within "
+                    + confirmTimeout, e);
+        }
+
+        if (!confirm.ack()) {
+            throw new IllegalStateException(
+                    "Broker rejected " + kind + ": " + confirm.reason());
+        }
+        if (correlation.getReturned() != null) {
+            // Acked but unroutable: no queue is bound to the routing key.
+            throw new IllegalStateException("Event " + kind + " was unroutable: "
+                    + correlation.getReturned().getReplyText());
         }
     }
 }

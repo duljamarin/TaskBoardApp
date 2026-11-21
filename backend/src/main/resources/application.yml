@@ -1,5 +1,8 @@
 server:
-  port: 8080
+  port: ${SERVER_PORT:8080}
+  # Makes the container rewrite the remote address from proxy headers it trusts, so the rate
+  # limiter can key on getRemoteAddr() instead of a client-supplied X-Forwarded-For.
+  forward-headers-strategy: framework
 
 spring:
   application:
@@ -7,9 +10,9 @@ spring:
 
   # PostgreSQL DataSource
   datasource:
-    url: jdbc:postgresql://localhost:5432/taskboard
-    username: taskboard
-    password: taskboard123
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/taskboard}
+    username: ${DB_USERNAME:taskboard}
+    password: ${DB_PASSWORD:taskboard123}
     driver-class-name: org.postgresql.Driver
     hikari:
       minimum-idle: 5
@@ -47,23 +50,29 @@ spring:
   # Redis
   data:
     redis:
-      host: localhost
-      port: 6379
-      timeout: 60000
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
+      # Short enough that an unresponsive Redis fails fast instead of holding a request thread.
+      timeout: 2000
       lettuce:
         pool:
           max-active: 10
           max-idle: 5
           min-idle: 1
-          max-wait: -1ms
+          max-wait: 1000ms
 
   # RabbitMQ
   rabbitmq:
-    host: localhost
-    port: 5672
-    username: taskboard
-    password: taskboard123
+    host: ${RABBITMQ_HOST:localhost}
+    port: ${RABBITMQ_PORT:5672}
+    username: ${RABBITMQ_USERNAME:taskboard}
+    password: ${RABBITMQ_PASSWORD:taskboard123}
     virtual-host: /
+    # Publisher confirms and returns let the outbox relay tell a delivered event from one the
+    # broker never accepted or could not route.
+    publisher-confirm-type: correlated
+    publisher-returns: true
     listener:
       simple:
         default-requeue-rejected: false
@@ -86,14 +95,10 @@ spring:
 logging:
   level:
     root: INFO
-    com.taskboard: DEBUG
+    com.taskboard: INFO
     org.springframework.web: INFO
     org.springframework.data: INFO
     org.springframework.data.repository.config.RepositoryConfigurationExtensionSupport: WARN
-    org.springframework.amqp: DEBUG
-    org.hibernate.SQL: DEBUG
-    org.hibernate.type.descriptor.sql: TRACE
-    org.flywaydb: DEBUG
   pattern:
     console: "%d{yyyy-MM-dd HH:mm:ss} [%thread] %-5level %logger{36} - %msg%n"
 
@@ -102,8 +107,13 @@ taskboard:
   cache:
     default-ttl: 60
     boards-ttl: 30
+  cors:
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:3000,http://localhost:3001,http://localhost:5173}
   websocket:
-    allowed-origins: "*"
+    allowed-origins: ${WEBSOCKET_ALLOWED_ORIGINS:http://localhost:3000,http://localhost:3001,http://localhost:5173}
+  rate-limit:
+    capacity: 20
+    window: 1m
   rabbitmq:
     exchange:
       card-events: taskboard.card.events
@@ -120,7 +130,8 @@ taskboard:
 # JWT Configuration
 app:
   jwt:
-    secret: ${APP_JWT_SECRET:YourSuperSecretKeyForJWTTokenGenerationMustBeAtLeast256BitsLongForHS256AlgorithmToWorkProperly}
+    # No default on purpose: a built-in secret means every deployment that forgets to set this
+    # one shares a publicly known signing key. Startup fails until it is provided.
+    secret: ${APP_JWT_SECRET}
     expiration-ms: 1800000 # 30 minutes
     refresh-expiration-ms: 86400000 # 24 hours
-

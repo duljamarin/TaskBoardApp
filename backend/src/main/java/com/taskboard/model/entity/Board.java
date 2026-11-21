@@ -46,8 +46,9 @@ public class Board implements Serializable {
     @Builder.Default
     private List<BoardList> lists = new ArrayList<>();
 
+    @Column(nullable = false)
     @Builder.Default
-    private Boolean archived = false;
+    private boolean archived = false;
 
     @CreationTimestamp
     @Column(name = "created_at", updatable = false)

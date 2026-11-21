@@ -9,10 +9,13 @@ import com.taskboard.model.entity.User;
 import com.taskboard.repository.RoleRepository;
 import com.taskboard.repository.UserRepository;
 import com.taskboard.security.JwtTokenProvider;
+import com.taskboard.security.TokenType;
 import com.taskboard.security.UserPrincipal;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.authentication.AuthenticationManager;
+import org.springframework.security.authentication.BadCredentialsException;
+import org.springframework.security.authentication.DisabledException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -150,23 +153,25 @@ public class AuthService {
      * @param refreshToken the refresh token
      * @return new access token
      */
+    @Transactional(readOnly = true)
     public String refreshAccessToken(String refreshToken) {
         log.info("Refreshing access token");
 
-        if (!tokenProvider.validateToken(refreshToken)) {
-            throw new IllegalArgumentException("Invalid refresh token");
-        }
+        // Only a refresh token is accepted here, so an access token cannot be replayed to mint
+        // fresh access tokens beyond its own lifetime.
+        Long userId = tokenProvider.parse(refreshToken, TokenType.REFRESH)
+                .flatMap(tokenProvider::userIdOf)
+                .orElseThrow(() -> new BadCredentialsException("Invalid refresh token"));
 
-        Long userId = tokenProvider.getUserIdFromToken(refreshToken);
         User user = userRepository.findById(userId)
-                .orElseThrow(() -> new ResourceNotFoundException("User not found"));
+                .orElseThrow(() -> new BadCredentialsException("Invalid refresh token"));
 
-        if (!user.getActive()) {
-            throw new IllegalArgumentException("User account is disabled");
+        if (!user.isActive()) {
+            throw new DisabledException("User account is disabled");
         }
 
         // Create authentication with UserPrincipal (generateToken casts to UserPrincipal)
-        UserPrincipal principal = UserPrincipal.create(user);
+        UserPrincipal principal = UserPrincipal.withoutCredentials(user);
         Authentication authentication = new UsernamePasswordAuthenticationToken(
                 principal,
                 null,

@@ -1,6 +1,7 @@
 package com.taskboard.controller;
 
 import com.taskboard.model.dto.request.RoleAssignmentRequest;
+import com.taskboard.model.dto.response.RoleDTO;
 import com.taskboard.model.dto.response.UserDTO;
 import com.taskboard.service.AdminService;
 import jakarta.validation.Valid;
@@ -10,7 +11,6 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
-import java.util.Map;
 
 @RestController
 @RequestMapping("/api/v1/admin")
@@ -50,7 +50,7 @@ public class AdminController {
     }
 
     @GetMapping("/roles")
-    public ResponseEntity<List<Map<String, Object>>> getAllRoles() {
+    public ResponseEntity<List<RoleDTO>> getAllRoles() {
         return ResponseEntity.ok(adminService.getAllRoles());
     }
 }

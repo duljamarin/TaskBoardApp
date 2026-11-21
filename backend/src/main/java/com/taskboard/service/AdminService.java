@@ -1,7 +1,9 @@
 package com.taskboard.service;
 
+import com.taskboard.exception.InvalidRequestException;
 import com.taskboard.exception.ResourceNotFoundException;
 import com.taskboard.model.dto.request.RoleAssignmentRequest;
+import com.taskboard.model.dto.response.RoleDTO;
 import com.taskboard.model.dto.response.UserDTO;
 import com.taskboard.model.entity.Role;
 import com.taskboard.model.entity.User;
@@ -9,11 +11,11 @@ import com.taskboard.repository.RoleRepository;
 import com.taskboard.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
-import java.util.Map;
 
 @Slf4j
 @Service
@@ -26,7 +28,7 @@ public class AdminService {
     @Transactional(readOnly = true)
     public List<UserDTO> getAllUsers() {
         log.info("Admin: Fetching all users");
-        return userRepository.findAll().stream()
+        return userRepository.findAllWithRoles().stream()
                 .map(UserDTO::from)
                 .toList();
     }
@@ -39,6 +41,14 @@ public class AdminService {
         return UserDTO.from(user);
     }
 
+    /**
+     * Grant a role.
+     *
+     * <p>Evicts the {@code boards} cache: the board list a user sees depends on whether they are
+     * an admin or moderator, so a cached list would otherwise keep showing the old scope until
+     * its TTL expired.
+     */
+    @CacheEvict(value = "boards", allEntries = true)
     @Transactional
     public UserDTO assignRole(Long userId, RoleAssignmentRequest request) {
         log.info("Admin: Assigning role {} to user {}", request.roleName(), userId);
@@ -48,7 +58,7 @@ public class AdminService {
 
         Role.RoleName roleName = parseRoleName(request.roleName());
         Role role = roleRepository.findByName(roleName)
-                .orElseThrow(() -> new ResourceNotFoundException("Role not found: " + roleName));
+                .orElseThrow(() -> new ResourceNotFoundException("Role", "name", roleName));
 
         if (user.getRoles().contains(role)) {
             log.info("User {} already has role {}", userId, roleName);
@@ -62,6 +72,11 @@ public class AdminService {
         return UserDTO.from(user);
     }
 
+    /**
+     * Revoke a role. Evicts the {@code boards} cache for the reason given on
+     * {@link #assignRole(Long, RoleAssignmentRequest)}.
+     */
+    @CacheEvict(value = "boards", allEntries = true)
     @Transactional
     public UserDTO removeRole(Long userId, String roleName) {
         log.info("Admin: Removing role {} from user {}", roleName, userId);
@@ -71,10 +86,10 @@ public class AdminService {
 
         Role.RoleName roleEnum = parseRoleName(roleName);
         Role role = roleRepository.findByName(roleEnum)
-                .orElseThrow(() -> new ResourceNotFoundException("Role not found: " + roleEnum));
+                .orElseThrow(() -> new ResourceNotFoundException("Role", "name", roleEnum));
 
-        if (roleEnum == Role.RoleName.ROLE_USER && user.getRoles().size() == 1) {
-            throw new IllegalArgumentException("Cannot remove the only role from a user");
+        if (user.getRoles().size() == 1 && user.getRoles().contains(role)) {
+            throw new InvalidRequestException("Cannot remove the only role from a user");
         }
 
         user.getRoles().remove(role);
@@ -84,6 +99,11 @@ public class AdminService {
         return UserDTO.from(user);
     }
 
+    /**
+     * Enable or disable an account. Evicts the {@code boards} cache so a disabled user's cached
+     * board list cannot be served after their access is revoked.
+     */
+    @CacheEvict(value = "boards", allEntries = true)
     @Transactional
     public UserDTO toggleUserStatus(Long userId) {
         log.info("Admin: Toggling active status for user {}", userId);
@@ -91,23 +111,19 @@ public class AdminService {
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new ResourceNotFoundException("User", "id", userId));
 
-        user.setActive(!user.getActive());
+        user.setActive(!user.isActive());
         userRepository.save(user);
 
-        log.info("User {} active status set to {}", userId, user.getActive());
+        log.info("User {} active status set to {}", userId, user.isActive());
         return UserDTO.from(user);
     }
 
     @Transactional(readOnly = true)
-    public List<Map<String, Object>> getAllRoles() {
+    public List<RoleDTO> getAllRoles() {
         return roleRepository.findAll().stream()
-                .map(role -> Map.<String, Object>of(
-                        "id", role.getId(),
-                        "name", role.getName().name()
-                ))
+                .map(RoleDTO::from)
                 .toList();
     }
-
 
     private Role.RoleName parseRoleName(String name) {
         String normalized = name.toUpperCase().trim();
@@ -117,7 +133,7 @@ public class AdminService {
         try {
             return Role.RoleName.valueOf(normalized);
         } catch (IllegalArgumentException e) {
-            throw new IllegalArgumentException("Invalid role name: " + name +
+            throw new InvalidRequestException("Invalid role name: " + name +
                     ". Valid roles are: ROLE_USER, ROLE_ADMIN, ROLE_MODERATOR");
         }
     }

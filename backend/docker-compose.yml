@@ -55,24 +55,9 @@ services:
     networks:
       - taskboard-network
 
-  flyway:
-    image: flyway/flyway:10-alpine
-    container_name: taskboard-flyway
-    command: migrate
-    environment:
-      FLYWAY_URL: jdbc:postgresql://postgres:5432/taskboard
-      FLYWAY_USER: taskboard
-      FLYWAY_PASSWORD: taskboard123
-      FLYWAY_BASELINE_ON_MIGRATE: "true"
-      FLYWAY_BASELINE_VERSION: 13
-      FLYWAY_VALIDATE_ON_MIGRATE: "false"
-    volumes:
-      - ./src/main/resources/db/migration:/flyway/sql
-    depends_on:
-      postgres:
-        condition: service_healthy
-    networks:
-      - taskboard-network
+  # No Flyway service here on purpose: the application runs the migrations itself at startup.
+  # A second migrator raced it with a different baseline, and it could only ever see
+  # db/migration — never the dev-only seed data in db/dev-migration.
 
 volumes:
   postgres_data:

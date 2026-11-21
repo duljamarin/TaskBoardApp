@@ -1,6 +1,7 @@
 package com.taskboard.controller;
 
 import com.taskboard.model.dto.response.BoardMemberDTO;
+import com.taskboard.model.entity.BoardMemberRole;
 import com.taskboard.security.CurrentUser;
 import com.taskboard.security.UserPrincipal;
 import com.taskboard.service.BoardMemberService;
@@ -13,6 +14,13 @@ import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
 
+/**
+ * Board membership endpoints.
+ *
+ * <p>Changing who can reach a board is an ownership-level decision, so the write operations
+ * require OWNER (or an admin) rather than the EDITOR rights that content changes need. With an
+ * EDITOR check an editor could add themselves as OWNER and take the board over.
+ */
 @Slf4j
 @RestController
 @RequestMapping("/api/v1/boards/{boardId}/members")
@@ -31,11 +39,11 @@ public class BoardMemberController {
     }
 
     @PostMapping("/{userId}")
-    @PreAuthorize("@authorizationService.canModifyBoard(#boardId)")
+    @PreAuthorize("@authorizationService.canDeleteBoard(#boardId)")
     public ResponseEntity<BoardMemberDTO> addMember(
             @PathVariable Long boardId,
             @PathVariable Long userId,
-            @RequestParam(defaultValue = "MEMBER") String role,
+            @RequestParam(defaultValue = "MEMBER") BoardMemberRole role,
             @CurrentUser UserPrincipal currentUser) {
         log.info("POST /api/v1/boards/{}/members/{} - User: {} - Adding member with role {}",
                 boardId, userId, currentUser.getUsername(), role);
@@ -44,7 +52,7 @@ public class BoardMemberController {
     }
 
     @DeleteMapping("/{userId}")
-    @PreAuthorize("@authorizationService.canModifyBoard(#boardId)")
+    @PreAuthorize("@authorizationService.canDeleteBoard(#boardId)")
     public ResponseEntity<Void> removeMember(
             @PathVariable Long boardId,
             @PathVariable Long userId,

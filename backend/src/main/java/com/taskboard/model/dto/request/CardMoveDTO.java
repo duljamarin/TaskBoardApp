@@ -1,5 +1,6 @@
 package com.taskboard.model.dto.request;
 
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 
 /**
@@ -11,6 +12,7 @@ public record CardMoveDTO(
         Long newListId,
 
         @NotNull(message = "New position is required")
+        @Min(value = 0, message = "Position cannot be negative")
         Integer newPosition
 ) {
 }

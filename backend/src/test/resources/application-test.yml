@@ -40,9 +40,26 @@ spring:
   cache:
     type: none
 
+taskboard:
+  cors:
+    allowed-origins: http://localhost:5173
+  websocket:
+    allowed-origins: http://localhost:5173
+  outbox:
+    # The relay would otherwise poll H2 every second during every @SpringBootTest and try to
+    # reach a broker that is not running. Tests that exercise it drive it directly.
+    poll-interval: PT1H
+    cleanup-interval: PT1H
+
+app:
+  jwt:
+    # Fixed, test-only key. Production has no default at all, so without this the context fails
+    # to start under the test profile.
+    secret: TestOnlySecretKeyForJWTTokenGenerationThatIsAtLeast256BitsLongForHS256Algorithm
+    expiration-ms: 1800000
+    refresh-expiration-ms: 86400000
 
 logging:
   level:
     root: WARN
     com.taskboard: DEBUG
-

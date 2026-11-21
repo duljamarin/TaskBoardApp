@@ -1,6 +1,5 @@
 package com.taskboard.service.event;
 
-import com.taskboard.messaging.producer.EventPublisher;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
@@ -12,15 +11,15 @@ import java.util.HashMap;
 import java.util.Map;
 
 /**
- * Centralized handler for post-commit side effects: WebSocket broadcasts and RabbitMQ publishing.
- * Replaces the scattered TransactionHooks.afterCommit() calls and direct SimpMessagingTemplate
- * injections across services.
+ * Broadcasts committed changes to WebSocket subscribers.
  *
- * <p>Each event translates itself into its integration event via
- * {@link IntegrationEventSource#toDomainEvent()}, so this class only decides <em>where</em> each
- * event goes, not how to copy it.
+ * <p>Only WebSocket fan-out lives here. Delivery to the message bus is handled by
+ * {@code OutboxRecorder}, which records the integration event inside the originating transaction,
+ * and {@code OutboxRelay}, which publishes it; side effects that write to the database live in
+ * {@link NotificationEventListener}, which needs a transaction of its own.
  *
- * <p>All methods use @TransactionalEventListener which defaults to AFTER_COMMIT phase.
+ * <p>All methods use @TransactionalEventListener which defaults to AFTER_COMMIT phase, so nothing
+ * is broadcast for a change that rolled back.
  */
 @Slf4j
 @Component
@@ -28,11 +27,9 @@ import java.util.Map;
 public class BoardEventListener {
 
     private final SimpMessagingTemplate messagingTemplate;
-    private final EventPublisher eventPublisher;
 
     @TransactionalEventListener
     public void onCardCreated(CardCreatedAppEvent event) {
-        eventPublisher.publish(event.toDomainEvent());
         sendBoardUpdate(event.boardId(), "CARD_CREATED", event.cardDTO());
     }
 
@@ -50,7 +47,6 @@ public class BoardEventListener {
 
     @TransactionalEventListener
     public void onCardMoved(CardMovedAppEvent event) {
-        eventPublisher.publish(event.toDomainEvent());
         sendBoardUpdate(event.boardId(), "CARD_MOVED", Map.of(
                 "card", event.cardDTO(),
                 "fromListId", event.fromListId(),
@@ -58,19 +54,20 @@ public class BoardEventListener {
     }
 
     @TransactionalEventListener
-    public void onBoardCreated(BoardCreatedAppEvent event) {
-        eventPublisher.publish(event.toDomainEvent());
-    }
-
-    @TransactionalEventListener
     public void onCommentAdded(CommentAddedAppEvent event) {
-        eventPublisher.publish(event.toDomainEvent());
-
         // Broadcast to both the board and the card topic.
         Map<String, Object> message = buildMessage("COMMENT_ADDED", event.commentDTO());
         message.put("cardId", event.cardId());
         sendToTopic("/topic/board/" + event.boardId(), message);
         sendToTopic("/topic/card/" + event.cardId(), message);
+    }
+
+    /**
+     * Delivers a persisted notification to its recipient once the write has committed.
+     */
+    @TransactionalEventListener
+    public void onNotificationCreated(NotificationCreatedAppEvent event) {
+        sendToTopic("/topic/notifications/" + event.userId(), event.notification());
     }
 
     private void sendBoardUpdate(Long boardId, String eventType, Object data) {

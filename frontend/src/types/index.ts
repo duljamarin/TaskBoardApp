@@ -70,8 +70,6 @@ export interface CreateBoardRequest {
   name: string;
   description?: string;
   color?: string;
-  /** Admin-only override; the backend defaults to the authenticated user. */
-  ownerId?: number;
 }
 
 // List types

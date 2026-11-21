@@ -42,26 +42,44 @@ public interface ListRepository extends JpaRepository<BoardList, Long> {
     Optional<BoardList> findByIdForUpdate(@Param("id") Long id);
 
     /**
-     * Get the maximum position in a board.
+     * Update positions of lists at or after a given position.
+     *
+     * <p>{@code clearAutomatically} so entities loaded earlier in this transaction do not flush
+     * their stale positions back over this update; {@code flushAutomatically} so pending inserts
+     * land before the renumbering.
      */
-    @Query("SELECT COALESCE(MAX(l.position), -1) FROM BoardList l WHERE l.board.id = :boardId")
-    Integer findMaxPositionByBoardId(@Param("boardId") Long boardId);
-
-    /**
-     * Update positions of lists after a certain position.
-     */
-    @Modifying
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("UPDATE BoardList l SET l.position = l.position + 1 " +
            "WHERE l.board.id = :boardId AND l.position >= :position")
     void incrementPositionsFrom(@Param("boardId") Long boardId, @Param("position") Integer position);
 
     /**
-     * Update positions of lists after deletion.
+     * Update positions of lists after deletion. See {@link #incrementPositionsFrom}.
      */
-    @Modifying
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("UPDATE BoardList l SET l.position = l.position - 1 " +
            "WHERE l.board.id = :boardId AND l.position > :position")
     void decrementPositionsAfter(@Param("boardId") Long boardId, @Param("position") Integer position);
+
+    /**
+     * Shift a run of lists down by one, used when a list moves to a later position.
+     */
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("UPDATE BoardList l SET l.position = l.position - 1 " +
+           "WHERE l.board.id = :boardId AND l.position > :fromPosition AND l.position <= :toPosition")
+    void shiftDownBetween(@Param("boardId") Long boardId,
+                          @Param("fromPosition") Integer fromPosition,
+                          @Param("toPosition") Integer toPosition);
+
+    /**
+     * Shift a run of lists up by one, used when a list moves to an earlier position.
+     */
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("UPDATE BoardList l SET l.position = l.position + 1 " +
+           "WHERE l.board.id = :boardId AND l.position >= :toPosition AND l.position < :fromPosition")
+    void shiftUpBetween(@Param("boardId") Long boardId,
+                        @Param("fromPosition") Integer fromPosition,
+                        @Param("toPosition") Integer toPosition);
 
     /**
      * Count lists in a board.
@@ -74,4 +92,3 @@ public interface ListRepository extends JpaRepository<BoardList, Long> {
     @Query("SELECT l.board.id FROM BoardList l WHERE l.id = :listId")
     Optional<Long> findBoardIdByListId(@Param("listId") Long listId);
 }
-

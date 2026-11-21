@@ -51,8 +51,9 @@ export const analyticsApi = {
     return response.data;
   },
 
+  // DELETE, not GET: resetting is destructive and admin-only on the server.
   resetMetrics: async (): Promise<void> => {
-    await api.get('/analytics/reset');
+    await api.delete('/analytics/reset');
   },
 };
 

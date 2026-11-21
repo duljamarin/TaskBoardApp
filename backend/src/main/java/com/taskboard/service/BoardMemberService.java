@@ -1,5 +1,6 @@
 package com.taskboard.service;
 
+import com.taskboard.exception.ConflictException;
 import com.taskboard.exception.ResourceNotFoundException;
 import com.taskboard.model.dto.response.BoardMemberDTO;
 import com.taskboard.model.entity.Board;
@@ -17,6 +18,14 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 
+/**
+ * Board membership management.
+ *
+ * <p>The OWNER row is immutable here: it can be neither granted nor revoked nor overwritten.
+ * Membership management is an owner-only operation (see {@code BoardMemberController}), and
+ * allowing the role to be handed out would let any caller who can reach these methods promote
+ * themselves and then remove the real owner.
+ */
 @Slf4j
 @Service
 @RequiredArgsConstructor
@@ -39,43 +48,44 @@ public class BoardMemberService {
      *
      * <p>Evicts the {@code boards} cache: {@code BoardDTO} carries the member list, so a cached
      * board would otherwise keep serving the membership as it was before this call.
+     *
+     * @throws ConflictException if {@code role} is OWNER, or if the target is the current owner
      */
     @CacheEvict(value = "boards", allEntries = true)
     @Transactional
-    public BoardMemberDTO addMember(Long boardId, Long userId, String role) {
+    public BoardMemberDTO addMember(Long boardId, Long userId, BoardMemberRole role) {
+        if (role == BoardMemberRole.OWNER) {
+            throw new ConflictException(
+                    "Ownership cannot be granted here; transfer the board instead");
+        }
+
         Board board = boardRepository.findByIdAndArchivedFalse(boardId)
                 .orElseThrow(() -> new ResourceNotFoundException("Board", "id", boardId));
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new ResourceNotFoundException("User", "id", userId));
 
-        BoardMemberRole memberRole;
-        try {
-            memberRole = BoardMemberRole.valueOf(role.toUpperCase());
-        } catch (IllegalArgumentException e) {
-            memberRole = BoardMemberRole.MEMBER;
-        }
-
-        // Upsert: update role if already a member
-        final BoardMemberRole finalRole = memberRole;
         BoardMember member = boardMemberRepository.findByBoardIdAndUserId(boardId, userId)
                 .map(existing -> {
-                    existing.setRole(finalRole);
+                    if (existing.getRole() == BoardMemberRole.OWNER) {
+                        throw new ConflictException("The board owner's role cannot be changed");
+                    }
+                    existing.setRole(role);
                     return existing;
                 })
-                .orElse(BoardMember.builder()
+                .orElseGet(() -> BoardMember.builder()
                         .board(board)
                         .user(user)
-                        .role(memberRole)
+                        .role(role)
                         .build());
 
         member = boardMemberRepository.save(member);
-        log.info("Added/updated member {} on board {} with role {}", user.getUsername(), boardId, memberRole);
+        log.info("Added/updated member {} on board {} with role {}", user.getUsername(), boardId, role);
         return BoardMemberDTO.from(member);
     }
 
     /**
      * Remove a member. Evicts the {@code boards} cache for the reason given on
-     * {@link #addMember(Long, Long, String)}.
+     * {@link #addMember(Long, Long, BoardMemberRole)}.
      */
     @CacheEvict(value = "boards", allEntries = true)
     @Transactional
@@ -84,11 +94,10 @@ public class BoardMemberService {
                 .orElseThrow(() -> new ResourceNotFoundException("BoardMember", "userId", userId));
 
         if (member.getRole() == BoardMemberRole.OWNER) {
-            throw new IllegalStateException("Cannot remove the board owner");
+            throw new ConflictException("Cannot remove the board owner");
         }
 
         boardMemberRepository.delete(member);
         log.info("Removed member {} from board {}", userId, boardId);
     }
-
 }

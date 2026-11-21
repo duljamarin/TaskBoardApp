@@ -31,8 +31,9 @@ public class Comment implements Serializable {
     private User author;
     @Column(nullable = false, columnDefinition = "TEXT")
     private String content;
+    @Column(nullable = false)
     @Builder.Default
-    private Boolean edited = false;
+    private boolean edited = false;
     @Version
     private Long version;
     @CreationTimestamp

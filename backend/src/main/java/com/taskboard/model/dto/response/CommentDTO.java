@@ -18,7 +18,7 @@ public record CommentDTO(
         String authorUsername,
         String authorFullName,
         String content,
-        Boolean edited,
+        boolean edited,
         LocalDateTime createdAt,
         LocalDateTime updatedAt
 ) implements Serializable {
@@ -36,7 +36,7 @@ public record CommentDTO(
                 .authorUsername(author != null ? author.getUsername() : null)
                 .authorFullName(author != null ? author.getFullName() : null)
                 .content(comment.getContent())
-                .edited(comment.getEdited())
+                .edited(comment.isEdited())
                 .createdAt(comment.getCreatedAt())
                 .updatedAt(comment.getUpdatedAt())
                 .build();

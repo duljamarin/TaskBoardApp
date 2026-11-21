@@ -13,8 +13,6 @@ import com.taskboard.repository.UserRepository;
 import com.taskboard.service.event.CommentAddedAppEvent;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.cache.Cache;
-import org.springframework.cache.CacheManager;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.cache.annotation.Cacheable;
 import org.springframework.context.ApplicationEventPublisher;
@@ -29,6 +27,11 @@ import java.util.List;
  *
  * <p>Cache strategy: comments are cached under "comments::{cardId}" independently of boards.
  * Adding, editing or deleting a comment evicts ONLY "comments::{cardId}".
+ *
+ * <p>All three write paths evict through {@code @CacheEvict}, so the eviction runs through the
+ * transaction-aware cache manager and therefore after commit. Evicting by hand mid-transaction —
+ * as the edit and delete paths used to — let a concurrent reader repopulate the entry with
+ * uncommitted data and keep serving it for the rest of the TTL.
  */
 @Slf4j
 @Service
@@ -45,7 +48,6 @@ public class CommentService {
     private final UserRepository userRepository;
     private final ActivityLogService activityLogService;
     private final ApplicationEventPublisher eventPublisher;
-    private final CacheManager cacheManager;
 
     @Cacheable(value = COMMENTS_CACHE, key = "#cardId")
     @Transactional(readOnly = true)
@@ -103,21 +105,30 @@ public class CommentService {
         return commentDTO;
     }
 
+    /**
+     * Edit a comment. Only the author may edit; admins can delete but not rewrite someone's words.
+     */
+    @CacheEvict(value = COMMENTS_CACHE, key = "#result.cardId()")
     @Transactional
     public CommentDTO updateComment(Long commentId, CreateCommentRequest request, Long requestingUserId) {
         Comment comment = findCommentOrThrow(commentId);
         requireAuthor(comment, requestingUserId);
-        Long cardId = comment.getCard().getId();
         comment.setContent(request.content());
         comment.setEdited(true);
         comment = commentRepository.save(comment);
-        evictComments(cardId);
-        log.info("Updated comment {} on card {}", commentId, cardId);
+        log.info("Updated comment {} on card {}", commentId, comment.getCard().getId());
         return CommentDTO.from(comment);
     }
 
+    /**
+     * Delete a comment, returning the card whose thread was affected so the cache key can be
+     * derived from the result.
+     *
+     * @return the id of the card the comment belonged to
+     */
+    @CacheEvict(value = COMMENTS_CACHE, key = "#result")
     @Transactional
-    public void deleteComment(Long commentId, Long requestingUserId, boolean isAdmin) {
+    public Long deleteComment(Long commentId, Long requestingUserId, boolean isAdmin) {
         Comment comment = findCommentOrThrow(commentId);
         boolean isAuthor = comment.getAuthor() != null
                 && comment.getAuthor().getId().equals(requestingUserId);
@@ -126,22 +137,8 @@ public class CommentService {
         }
         Long cardId = comment.getCard().getId();
         commentRepository.delete(comment);
-        evictComments(cardId);
         log.info("Deleted comment {} on card {}", commentId, cardId);
-    }
-
-    /**
-     * Drop a card's cached comment thread.
-     *
-     * <p>Done through the {@link CacheManager} rather than an {@code @CacheEvict} method, because
-     * these call sites are inside the bean: a self-invocation never passes through the caching
-     * proxy, so the annotation would never fire.
-     */
-    private void evictComments(Long cardId) {
-        Cache cache = cacheManager.getCache(COMMENTS_CACHE);
-        if (cache != null) {
-            cache.evictIfPresent(cardId);
-        }
+        return cardId;
     }
 
     private static String preview(String content) {

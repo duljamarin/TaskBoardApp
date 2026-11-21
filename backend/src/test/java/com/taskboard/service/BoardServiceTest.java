@@ -5,6 +5,7 @@ import com.taskboard.model.dto.request.CreateBoardRequest;
 import com.taskboard.model.dto.response.BoardDTO;
 import com.taskboard.model.entity.Board;
 import com.taskboard.model.entity.BoardMember;
+import com.taskboard.model.entity.ActivityType;
 import com.taskboard.model.entity.BoardMemberRole;
 import com.taskboard.model.entity.User;
 import com.taskboard.repository.BoardMemberRepository;
@@ -173,10 +174,19 @@ class BoardServiceTest {
     void deleteBoard_ShouldArchiveBoard() {
         when(boardRepository.findByIdAndArchivedFalse(1L)).thenReturn(Optional.of(testBoard));
         when(boardRepository.save(any(Board.class))).thenReturn(testBoard);
+        when(userRepository.getReferenceById(1L)).thenReturn(testUser);
 
-        boardService.deleteBoard(1L);
+        boardService.deleteBoard(1L, 1L);
 
-        verify(boardRepository).save(argThat(board -> board.getArchived()));
+        verify(boardRepository).save(argThat(Board::isArchived));
+
+        // The archival is attributed to the acting user, by reference rather than a select.
+        verify(userRepository).getReferenceById(1L);
+        verify(userRepository, never()).findById(anyLong());
+        verify(activityLogService).record(argThat(record ->
+                record.type() == ActivityType.BOARD_ARCHIVED
+                        && record.board() == testBoard
+                        && record.user() == testUser));
     }
 }
 
