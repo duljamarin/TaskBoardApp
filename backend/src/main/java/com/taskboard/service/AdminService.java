@@ -44,11 +44,12 @@ public class AdminService {
     /**
      * Grant a role.
      *
-     * <p>Evicts the {@code boards} cache: the board list a user sees depends on whether they are
-     * an admin or moderator, so a cached list would otherwise keep showing the old scope until
-     * its TTL expired.
+     * <p>Evicts {@code boardSummaries}: the board list a user sees depends on whether they are an
+     * admin or moderator, so a cached list would otherwise keep showing the old scope until its
+     * TTL expired. The per-board {@code boards} entries are untouched — a role change alters who
+     * may see a board, never its contents.
      */
-    @CacheEvict(value = "boards", allEntries = true)
+    @CacheEvict(value = "boardSummaries", allEntries = true)
     @Transactional
     public UserDTO assignRole(Long userId, RoleAssignmentRequest request) {
         log.info("Admin: Assigning role {} to user {}", request.roleName(), userId);
@@ -73,10 +74,10 @@ public class AdminService {
     }
 
     /**
-     * Revoke a role. Evicts the {@code boards} cache for the reason given on
+     * Revoke a role. Evicts {@code boardSummaries} for the reason given on
      * {@link #assignRole(Long, RoleAssignmentRequest)}.
      */
-    @CacheEvict(value = "boards", allEntries = true)
+    @CacheEvict(value = "boardSummaries", allEntries = true)
     @Transactional
     public UserDTO removeRole(Long userId, String roleName) {
         log.info("Admin: Removing role {} from user {}", roleName, userId);
@@ -100,10 +101,10 @@ public class AdminService {
     }
 
     /**
-     * Enable or disable an account. Evicts the {@code boards} cache so a disabled user's cached
+     * Enable or disable an account. Evicts {@code boardSummaries} so a disabled user's cached
      * board list cannot be served after their access is revoked.
      */
-    @CacheEvict(value = "boards", allEntries = true)
+    @CacheEvict(value = "boardSummaries", allEntries = true)
     @Transactional
     public UserDTO toggleUserStatus(Long userId) {
         log.info("Admin: Toggling active status for user {}", userId);

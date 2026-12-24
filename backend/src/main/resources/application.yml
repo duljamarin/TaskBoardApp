@@ -8,6 +8,13 @@ spring:
   application:
     name: taskboard
 
+  task:
+    scheduling:
+      # Two threads, so the hourly outbox cleanup cannot hold up the one-second relay sweep. The
+      # default scheduler is single-threaded and both jobs share it.
+      pool:
+        size: 2
+
   # PostgreSQL DataSource
   datasource:
     url: ${DB_URL:jdbc:postgresql://localhost:5432/taskboard}
@@ -33,8 +40,11 @@ spring:
         format_sql: true
         jdbc:
           time_zone: UTC
+          # Must sit under jdbc: — Hibernate only reads hibernate.jdbc.batch_size. Nested one
+          # level higher it is silently ignored, which leaves order_inserts/order_updates below
+          # doing nothing, since they exist only to make batching effective.
+          batch_size: 30
         default_batch_fetch_size: 20
-        batch_size: 30
         order_inserts: true
         order_updates: true
     open-in-view: false
@@ -107,6 +117,9 @@ taskboard:
   cache:
     default-ttl: 60
     boards-ttl: 30
+    # Short: this region keeps an allEntries flush on every write, so a low TTL bounds how long a
+    # stale per-user board list can survive between flushes.
+    board-summaries-ttl: 2
   cors:
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:3000,http://localhost:3001,http://localhost:5173}
   websocket:
@@ -114,18 +127,31 @@ taskboard:
   rate-limit:
     capacity: 20
     window: 1m
+  outbox:
+    batch-size: 100
+    retention-hours: 24
+    poll-interval: PT1S
+    cleanup-interval: PT1H
+    # After this many failed publish attempts a row is parked rather than retried forever. A
+    # broker outage recovers well inside this; a payload that cannot be deserialized never will.
+    max-attempts: 10
   rabbitmq:
     exchange:
       card-events: taskboard.card.events
       board-events: taskboard.board.events
+      dead-letter: taskboard.dlx
     queue:
       notifications: taskboard.notifications
       analytics: taskboard.analytics
+      dead-letter: taskboard.dlq
+    # Read by both EventPublisher (when publishing) and RabbitMQConfig (when binding), so the two
+    # cannot drift apart.
     routing-key:
       card-moved: card.moved
       card-created: card.created
       board-created: board.created
       comment-added: comment.added
+      dead-letter: dlq
 
 # JWT Configuration
 app:

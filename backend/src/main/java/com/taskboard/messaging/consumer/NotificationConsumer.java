@@ -20,19 +20,30 @@ import org.springframework.stereotype.Component;
 @RequiredArgsConstructor
 public class NotificationConsumer {
 
+    /** Identifies this consumer's deduplication claims. Changing it replays every event once. */
+    private static final String CONSUMER_NAME = "notifications";
+
     private final NotificationService notificationService;
     private final CardRepository cardRepository;
     private final MessageConverter messageConverter;
+    private final ConsumedEventGuard consumedEventGuard;
 
     @RabbitListener(queues = "${taskboard.rabbitmq.queue.notifications:taskboard.notifications}")
     public void handleEvent(Message message) {
         Object payload = messageConverter.fromMessage(message);
         if (!(payload instanceof DomainEvent event)) {
-            log.warn("Unrecognized payload in notifications queue: {}", payload.getClass().getName());
+            log.warn("Unrecognized payload in notifications queue: {}",
+                    payload == null ? "null" : payload.getClass().getName());
             return;
         }
 
-        log.info("Notification consumer received: {} ({})", event.getClass().getSimpleName(), event);
+        // Notifications are rows, not counters: without this, a redelivery gives the recipient the
+        // same notification twice.
+        if (!consumedEventGuard.claim(CONSUMER_NAME, message.getMessageProperties().getMessageId())) {
+            return;
+        }
+
+        log.debug("Notification consumer received: {}", event.getClass().getSimpleName());
 
         switch (event) {
             case CardMovedEvent e -> handleCardMoved(e);

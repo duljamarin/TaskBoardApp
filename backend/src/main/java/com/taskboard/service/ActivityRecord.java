@@ -2,7 +2,6 @@ package com.taskboard.service;
 
 import com.taskboard.model.entity.ActivityType;
 import com.taskboard.model.entity.Board;
-import com.taskboard.model.entity.User;
 import lombok.Builder;
 import lombok.Singular;
 
@@ -22,14 +21,19 @@ import java.util.Map;
  *         .build());
  * }</pre>
  *
- * @param user    the acting user, or {@code null} for system-initiated activity
+ * <p>The actor is carried as an id, not a {@code User}: the activity row only needs the foreign
+ * key, so {@link ActivityLogService} resolves it to a reference and logging costs no select.
+ * Passing the id also removed an identical {@code actor()} helper that had been copied into three
+ * services.
+ *
+ * @param userId  the acting user's id, or {@code null} for system-initiated activity
  * @param details structured metadata, accumulated via {@code .detail(key, value)}
  * @see ActivityLogService#record(ActivityRecord)
  */
 @Builder
 public record ActivityRecord(
         Board board,
-        User user,
+        Long userId,
         ActivityType type,
         String description,
         @Singular("detail") Map<String, Object> details

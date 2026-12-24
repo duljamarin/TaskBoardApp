@@ -13,6 +13,7 @@ import com.taskboard.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.cache.annotation.CacheEvict;
+import org.springframework.cache.annotation.Caching;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -46,12 +47,16 @@ public class BoardMemberService {
     /**
      * Add a member, or change the role of an existing one.
      *
-     * <p>Evicts the {@code boards} cache: {@code BoardDTO} carries the member list, so a cached
-     * board would otherwise keep serving the membership as it was before this call.
+     * <p>Evicts this board's cache entry: {@code BoardDTO} carries the member list, so a cached
+     * board would otherwise keep serving the membership as it was before this call. The per-user
+     * summaries go too, since membership decides whose list the board appears in.
      *
      * @throws ConflictException if {@code role} is OWNER, or if the target is the current owner
      */
-    @CacheEvict(value = "boards", allEntries = true)
+    @Caching(evict = {
+            @CacheEvict(value = "boards", key = "#boardId"),
+            @CacheEvict(value = "boardSummaries", allEntries = true)
+    })
     @Transactional
     public BoardMemberDTO addMember(Long boardId, Long userId, BoardMemberRole role) {
         if (role == BoardMemberRole.OWNER) {
@@ -84,10 +89,13 @@ public class BoardMemberService {
     }
 
     /**
-     * Remove a member. Evicts the {@code boards} cache for the reason given on
+     * Remove a member. Evicts for the reason given on
      * {@link #addMember(Long, Long, BoardMemberRole)}.
      */
-    @CacheEvict(value = "boards", allEntries = true)
+    @Caching(evict = {
+            @CacheEvict(value = "boards", key = "#boardId"),
+            @CacheEvict(value = "boardSummaries", allEntries = true)
+    })
     @Transactional
     public void removeMember(Long boardId, Long userId) {
         BoardMember member = boardMemberRepository.findByBoardIdAndUserId(boardId, userId)

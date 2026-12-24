@@ -16,7 +16,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.cache.annotation.Cacheable;
 import org.springframework.context.ApplicationEventPublisher;
-import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -81,7 +80,7 @@ public class CommentService {
 
         activityLogService.record(ActivityRecord.builder()
                 .board(card.getBoard())
-                .user(author)
+                .userId(author.getId())
                 .type(ActivityType.COMMENT_ADDED)
                 .description("'%s' commented on card '%s'".formatted(
                         author.getUsername(), card.getTitle()))
@@ -106,13 +105,16 @@ public class CommentService {
     }
 
     /**
-     * Edit a comment. Only the author may edit; admins can delete but not rewrite someone's words.
+     * Edit a comment.
+     *
+     * <p>Author-only, enforced by {@code @authorizationService.isCommentAuthor} on the endpoint —
+     * an admin may delete a comment but not rewrite someone's words. The check lives there rather
+     * than here so the annotation states the real rule instead of a looser one.
      */
     @CacheEvict(value = COMMENTS_CACHE, key = "#result.cardId()")
     @Transactional
-    public CommentDTO updateComment(Long commentId, CreateCommentRequest request, Long requestingUserId) {
+    public CommentDTO updateComment(Long commentId, CreateCommentRequest request) {
         Comment comment = findCommentOrThrow(commentId);
-        requireAuthor(comment, requestingUserId);
         comment.setContent(request.content());
         comment.setEdited(true);
         comment = commentRepository.save(comment);
@@ -124,17 +126,16 @@ public class CommentService {
      * Delete a comment, returning the card whose thread was affected so the cache key can be
      * derived from the result.
      *
+     * <p>Author-or-admin is enforced by {@code @authorizationService.canModifyComment} on the
+     * endpoint; re-checking it here meant the controller had to inject {@code AuthorizationService}
+     * purely to hand this method an {@code isAdmin} flag.
+     *
      * @return the id of the card the comment belonged to
      */
     @CacheEvict(value = COMMENTS_CACHE, key = "#result")
     @Transactional
-    public Long deleteComment(Long commentId, Long requestingUserId, boolean isAdmin) {
+    public Long deleteComment(Long commentId) {
         Comment comment = findCommentOrThrow(commentId);
-        boolean isAuthor = comment.getAuthor() != null
-                && comment.getAuthor().getId().equals(requestingUserId);
-        if (!isAuthor && !isAdmin) {
-            throw new AccessDeniedException("You can only delete your own comments");
-        }
         Long cardId = comment.getCard().getId();
         commentRepository.delete(comment);
         log.info("Deleted comment {} on card {}", commentId, cardId);
@@ -150,11 +151,5 @@ public class CommentService {
     private Comment findCommentOrThrow(Long commentId) {
         return commentRepository.findById(commentId)
                 .orElseThrow(() -> new ResourceNotFoundException("Comment", "id", commentId));
-    }
-
-    private void requireAuthor(Comment comment, Long userId) {
-        if (comment.getAuthor() == null || !comment.getAuthor().getId().equals(userId)) {
-            throw new AccessDeniedException("You can only edit your own comments");
-        }
     }
 }

@@ -2,7 +2,6 @@ package com.taskboard.controller;
 
 import com.taskboard.model.dto.request.CreateCommentRequest;
 import com.taskboard.model.dto.response.CommentDTO;
-import com.taskboard.security.AuthorizationService;
 import com.taskboard.security.CurrentUser;
 import com.taskboard.security.UserPrincipal;
 import com.taskboard.service.CommentService;
@@ -31,7 +30,6 @@ import java.util.List;
 public class CommentController {
 
     private final CommentService commentService;
-    private final AuthorizationService authorizationService;
 
     /**
      * Get all comments for a card.
@@ -63,17 +61,16 @@ public class CommentController {
 
     /**
      * Edit a comment.
-     * Only the original author or an admin may edit.
+     * Only the original author may edit — an admin can delete a comment but not rewrite it.
      */
     @PutMapping("/api/v1/comments/{id}")
-    @PreAuthorize("@authorizationService.canModifyComment(#id)")
+    @PreAuthorize("@authorizationService.isCommentAuthor(#id)")
     public ResponseEntity<CommentDTO> updateComment(
             @PathVariable Long id,
             @Valid @RequestBody CreateCommentRequest request,
             @CurrentUser UserPrincipal currentUser) {
         log.info("PUT comment {} by user {}", id, currentUser.getUsername());
-        return ResponseEntity.ok(
-                commentService.updateComment(id, request, currentUser.id()));
+        return ResponseEntity.ok(commentService.updateComment(id, request));
     }
 
     /**
@@ -86,7 +83,7 @@ public class CommentController {
             @PathVariable Long id,
             @CurrentUser UserPrincipal currentUser) {
         log.info("DELETE comment {} by user {}", id, currentUser.getUsername());
-        commentService.deleteComment(id, currentUser.id(), authorizationService.isAdmin());
+        commentService.deleteComment(id);
         return ResponseEntity.noContent().build();
     }
 }

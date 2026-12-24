@@ -41,6 +41,15 @@ public class OutboxEvent implements Serializable {
     @Column(name = "published_at")
     private OffsetDateTime publishedAt;
 
+    /**
+     * When the relay gave up on this row, after {@code taskboard.outbox.max-attempts} failures.
+     *
+     * <p>Parked rather than deleted, so a poison event can still be inspected — and so it stops
+     * being retried every second forever.
+     */
+    @Column(name = "failed_at")
+    private OffsetDateTime failedAt;
+
     @Column(nullable = false)
     @Builder.Default
     private int attempts = 0;

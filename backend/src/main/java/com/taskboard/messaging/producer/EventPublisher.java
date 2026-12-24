@@ -68,22 +68,32 @@ public class EventPublisher {
     /**
      * Publish a domain event to its registered exchange and wait for the broker to confirm it.
      *
+     * <p>{@code eventId} is stamped on the message so consumers can recognise a redelivery of the
+     * same event. The outbox row id is used for it: delivery is at-least-once, and a republished
+     * row must carry the id it carried the first time, so a fresh UUID per attempt would defeat the
+     * deduplication entirely.
+     *
      * @throws IllegalStateException if the kind has no destination, or the broker rejected the
      *                               message or did not confirm within the timeout
      */
-    public void publish(DomainEvent event) {
+    public void publish(DomainEvent event, String eventId) {
         DomainEventKind kind = DomainEventKind.of(event);
         Destination destination = routes.get(kind);
         if (destination == null) {
             throw new IllegalStateException("No RabbitMQ destination registered for " + kind);
         }
 
-        log.debug("Publishing {}: exchange={} routingKey={}",
-                kind, destination.exchange(), destination.routingKey());
+        log.debug("Publishing {}: exchange={} routingKey={} eventId={}",
+                kind, destination.exchange(), destination.routingKey(), eventId);
 
         CorrelationData correlation = new CorrelationData(UUID.randomUUID().toString());
         rabbitTemplate.convertAndSend(
-                destination.exchange(), destination.routingKey(), event, correlation);
+                destination.exchange(), destination.routingKey(), event,
+                message -> {
+                    message.getMessageProperties().setMessageId(eventId);
+                    return message;
+                },
+                correlation);
         awaitConfirm(kind, correlation);
     }
 

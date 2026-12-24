@@ -2,7 +2,9 @@ package com.taskboard.service;
 
 import com.taskboard.model.dto.response.ActivityLogDTO;
 import com.taskboard.model.entity.ActivityLog;
+import com.taskboard.model.entity.User;
 import com.taskboard.repository.ActivityLogRepository;
+import com.taskboard.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.PageRequest;
@@ -23,9 +25,13 @@ import java.util.List;
 public class ActivityLogService {
 
     private final ActivityLogRepository activityLogRepository;
+    private final UserRepository userRepository;
 
     /**
      * Persist an activity described by an {@link ActivityRecord}.
+     *
+     * <p>The actor is resolved to a reference rather than fetched: the row stores only the foreign
+     * key, so logging an action costs no extra select.
      */
     @Transactional
     public void record(ActivityRecord record) {
@@ -33,7 +39,7 @@ public class ActivityLogService {
 
         ActivityLog activityLog = ActivityLog.builder()
                 .board(record.board())
-                .user(record.user())
+                .user(actor(record.userId()))
                 .activityType(record.type())
                 .description(record.description())
                 .metadata(new HashMap<>(record.details()))
@@ -41,6 +47,13 @@ public class ActivityLogService {
 
         activityLogRepository.save(activityLog);
         log.debug("Activity logged with id: {}", activityLog.getId());
+    }
+
+    /**
+     * The user an activity entry is attributed to, as a reference so logging costs no select.
+     */
+    private User actor(Long userId) {
+        return userId == null ? null : userRepository.getReferenceById(userId);
     }
 
     /**
@@ -52,20 +65,6 @@ public class ActivityLogService {
 
         Pageable pageable = PageRequest.of(0, limit);
         return activityLogRepository.findRecentByBoardId(boardId, pageable).stream()
-                .map(ActivityLogDTO::from)
-                .toList();
-    }
-
-    /**
-     * Get paginated activity for a board.
-     */
-    @Transactional(readOnly = true)
-    public List<ActivityLogDTO> getActivityByBoardId(Long boardId, int page, int size) {
-        log.debug("Fetching activity for board: {} (page: {}, size: {})", boardId, page, size);
-
-        Pageable pageable = PageRequest.of(page, size);
-        return activityLogRepository.findByBoardIdOrderByCreatedAtDesc(boardId, pageable)
-                .getContent().stream()
                 .map(ActivityLogDTO::from)
                 .toList();
     }

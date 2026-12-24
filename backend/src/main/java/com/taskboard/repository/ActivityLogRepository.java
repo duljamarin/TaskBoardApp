@@ -19,7 +19,6 @@ public interface ActivityLogRepository extends JpaRepository<ActivityLog, Long> 
     /**
      * Find activity logs for a board ordered by creation time.
      */
-    Page<ActivityLog> findByBoardIdOrderByCreatedAtDesc(Long boardId, Pageable pageable);
 
     /**
      * Find recent activity logs for a board.

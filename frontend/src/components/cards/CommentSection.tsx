@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Comment } from '../../types';
 import { commentApi } from '../../api/comments';
+import { errorMessage, isConflict, statusOf } from '../../api/errors';
 import { useAuthStore } from '../../store/authStore';
 import { websocketService } from '../../services/websocket';
 import { Button } from '../common/Button';
@@ -18,7 +19,7 @@ export const CommentSection: React.FC<CommentSectionProps> = ({ cardId }) => {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError]           = useState('');
 
-  const { userId, username } = useAuthStore();
+  const { userId, username, isAdmin } = useAuthStore();
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -63,8 +64,8 @@ export const CommentSection: React.FC<CommentSectionProps> = ({ cardId }) => {
       const created = await commentApi.create(cardId, { content: newContent.trim() });
       setComments((prev) => [...prev, created]);
       setNewContent('');
-    } catch {
-      setError('Failed to post comment');
+    } catch (err: unknown) {
+      setError(errorMessage(err, 'Failed to post comment'));
     } finally {
       setSubmitting(false);
     }
@@ -79,8 +80,16 @@ export const CommentSection: React.FC<CommentSectionProps> = ({ cardId }) => {
       setComments((prev) => prev.map((c) => (c.id === commentId ? updated : c)));
       setEditId(null);
       setEditContent('');
-    } catch {
-      setError('Failed to update comment');
+    } catch (err: unknown) {
+      setError(errorMessage(err, 'Failed to update comment'));
+      // `Comment` carries a JPA @Version, so a 409 means someone else edited it first; a 404 means
+      // it is already deleted. Either way the thread on screen is stale, so re-read it rather than
+      // leaving the user typing into an editor for a row that no longer matches.
+      if (isConflict(err) || statusOf(err) === 404) {
+        setEditId(null);
+        setEditContent('');
+        load();
+      }
     } finally {
       setSubmitting(false);
     }
@@ -92,8 +101,14 @@ export const CommentSection: React.FC<CommentSectionProps> = ({ cardId }) => {
     try {
       await commentApi.delete(commentId);
       setComments((prev) => prev.filter((c) => c.id !== commentId));
-    } catch {
-      setError('Failed to delete comment');
+    } catch (err: unknown) {
+      // Someone else deleted it first. The user's intent is already satisfied, so drop it locally
+      // instead of reporting an error for the outcome they asked for.
+      if (statusOf(err) === 404) {
+        setComments((prev) => prev.filter((c) => c.id !== commentId));
+        return;
+      }
+      setError(errorMessage(err, 'Failed to delete comment'));
     }
   };
 
@@ -178,14 +193,20 @@ export const CommentSection: React.FC<CommentSectionProps> = ({ cardId }) => {
                     <p className="text-sm text-gray-700 whitespace-pre-wrap break-words mt-0.5">
                       {c.content}
                     </p>
-                    {c.authorId === userId && (
+                    {(c.authorId === userId || isAdmin) && (
                       <div className="flex gap-2 mt-1">
-                        <button
-                          onClick={() => startEdit(c)}
-                          className="text-xs text-primary-600 hover:underline"
-                        >
-                          Edit
-                        </button>
+                        {/* Editing is author-only server-side
+                            (@authorizationService.isCommentAuthor): an admin may remove a comment
+                            but not rewrite someone else's words. Showing Edit to admins would
+                            produce a guaranteed 403. */}
+                        {c.authorId === userId && (
+                          <button
+                            onClick={() => startEdit(c)}
+                            className="text-xs text-primary-600 hover:underline"
+                          >
+                            Edit
+                          </button>
+                        )}
                         <button
                           onClick={() => handleDelete(c.id)}
                           className="text-xs text-red-500 hover:underline"
@@ -232,4 +253,3 @@ export const CommentSection: React.FC<CommentSectionProps> = ({ cardId }) => {
     </div>
   );
 };
-

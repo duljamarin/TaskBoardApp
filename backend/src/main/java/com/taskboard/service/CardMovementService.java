@@ -1,17 +1,20 @@
 package com.taskboard.service;
 
+import com.taskboard.exception.ConflictException;
 import com.taskboard.exception.InvalidRequestException;
 import com.taskboard.exception.ResourceNotFoundException;
 import com.taskboard.model.dto.request.CardMoveDTO;
 import com.taskboard.model.dto.response.CardDTO;
 import com.taskboard.model.entity.*;
 import com.taskboard.repository.CardRepository;
+import com.taskboard.repository.CardRepository.CardSlotProjection;
 import com.taskboard.repository.ListRepository;
 import com.taskboard.repository.UserRepository;
 import com.taskboard.service.event.CardMovedAppEvent;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.cache.annotation.CacheEvict;
+import org.springframework.cache.annotation.Caching;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -33,7 +36,18 @@ public class CardMovementService {
     private final ActivityLogService activityLogService;
     private final ApplicationEventPublisher eventPublisher;
 
-    @CacheEvict(value = "boards", allEntries = true)
+    /**
+     * How many times to re-read the card while trying to observe it under a lock on its own list.
+     * Two passes suffice unless the card keeps moving between lists as this transaction locks them.
+     */
+    private static final int MAX_LOCK_ATTEMPTS = 5;
+
+    // A move is always within one board (validateMove rejects anything else), so evicting the
+    // result's board id covers both the source and the target list.
+    @Caching(evict = {
+            @CacheEvict(value = "boards", key = "#result.boardId()"),
+            @CacheEvict(value = "boardSummaries", allEntries = true)
+    })
     @Transactional
     public CardDTO moveCard(Long cardId, CardMoveDTO moveDTO, Long userId) {
         log.info("Moving card {} to list {} at position {} by user: {}",
@@ -50,11 +64,20 @@ public class CardMovementService {
 
         validateMove(card, newList);
 
-        Long oldListId = card.getList().getId();
-        String oldListName = card.getList().getName();
-        int oldPosition = card.getPosition();
+        // The list and position read above are only a hint. A competing move of the same card
+        // commits while this transaction waits for the list locks, so the shift ranges have to be
+        // computed from the state as it stands once the locks are held — otherwise they are
+        // applied over the wrong rows, which no version check catches because the shifts are bulk
+        // updates.
+        CardSlotProjection slot = lockListsAndReadSlot(cardId, newList.getId());
 
-        lockLists(oldListId, newList.getId());
+        Long oldListId = slot.getListId();
+        String oldListName = slot.getListName();
+        int oldPosition = slot.getPosition();
+
+        if (!slot.getBoardId().equals(newList.getBoard().getId())) {
+            throw new InvalidRequestException("Cannot move card to a list on a different board");
+        }
 
         boolean sameList = oldListId.equals(newList.getId());
         int newPosition = clampPosition(moveDTO.newPosition(), newList.getId(), sameList);
@@ -106,6 +129,36 @@ public class CardMovementService {
                         .orElseThrow(() -> new ResourceNotFoundException("List", "id", id)));
     }
 
+    /**
+     * Lock the source and target lists, then read where the card actually sits.
+     *
+     * <p>Which list to lock depends on where the card is, so the source list has to be read before
+     * the locks are taken and may be stale by the time they are granted. After locking, the slot is
+     * re-read: if the card turns out to have moved to a list this transaction does not hold, that
+     * list is locked too and the slot read again. Each pass either confirms the card's list under a
+     * lock or observes a move that has already committed, so the loop converges — the bound only
+     * stops a pathological stream of concurrent moves from spinning.
+     */
+    private CardSlotProjection lockListsAndReadSlot(Long cardId, Long targetListId) {
+        Long lockedSourceListId = null;
+
+        for (int attempt = 0; attempt < MAX_LOCK_ATTEMPTS; attempt++) {
+            CardSlotProjection slot = cardRepository.findSlotById(cardId)
+                    .orElseThrow(() -> new ResourceNotFoundException("Card", "id", cardId));
+
+            // The card sits in a list this transaction already holds, so its slot cannot change.
+            if (slot.getListId().equals(lockedSourceListId)) {
+                return slot;
+            }
+
+            lockedSourceListId = slot.getListId();
+            lockLists(lockedSourceListId, targetListId);
+        }
+
+        throw new ConflictException(
+                "The card is being moved by too many people at once. Please try again.");
+    }
+
     private void validateMove(Card card, BoardList targetList) {
         if (!card.getList().getBoard().getId().equals(targetList.getBoard().getId())) {
             throw new InvalidRequestException("Cannot move card to a list on a different board");
@@ -141,7 +194,7 @@ public class CardMovementService {
     private void logCardMoved(Card card, String fromListName, User mover) {
         activityLogService.record(ActivityRecord.builder()
                 .board(card.getBoard())
-                .user(mover)
+                .userId(mover.getId())
                 .type(ActivityType.CARD_MOVED)
                 .description(String.format("Card '%s' was moved from '%s' to '%s' by %s",
                         card.getTitle(), fromListName, card.getList().getName(), mover.getUsername()))

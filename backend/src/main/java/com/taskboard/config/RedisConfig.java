@@ -50,6 +50,9 @@ public class RedisConfig implements CachingConfigurer {
     @Value("${taskboard.cache.boards-ttl:30}")
     private long boardsTtlMinutes;
 
+    @Value("${taskboard.cache.board-summaries-ttl:2}")
+    private long boardSummariesTtlMinutes;
+
     @Value("${taskboard.cache.comments-ttl:10}")
     private long commentsTtlMinutes;
 
@@ -203,9 +206,21 @@ public class RedisConfig implements CachingConfigurer {
         // Cache-specific configurations
         Map<String, RedisCacheConfiguration> cacheConfigurations = new HashMap<>();
 
-        // Boards cache - covers full board DTOs (board + lists + cards)
+        // Boards cache — one full board DTO (board + lists + cards + labels + members) per entry,
+        // keyed strictly by board id so a write to one board evicts only that board.
         cacheConfigurations.put("boards", defaultConfig
                 .entryTtl(Duration.ofMinutes(boardsTtlMinutes)));
+
+        // Per-user board list, keyed by user and whether they hold an elevated role.
+        //
+        // Separate from "boards" because it cannot be evicted precisely: the elevated entries
+        // contain every non-archived board, so any write anywhere invalidates them, and the set of
+        // elevated users is not derivable from a board id. Those entries therefore keep an
+        // allEntries flush, and this region carries a short TTL to bound the staleness that buys.
+        // Registering it explicitly matters — RedisCacheManager would otherwise create the name on
+        // demand with cacheDefaults, silently giving it the much longer default TTL.
+        cacheConfigurations.put("boardSummaries", defaultConfig
+                .entryTtl(Duration.ofMinutes(boardSummariesTtlMinutes)));
 
         // Comments cache — keyed by cardId, shorter TTL because comments are
         // high-frequency real-time data. Evicted on every write to a card's thread.

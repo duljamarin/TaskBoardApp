@@ -1,6 +1,10 @@
 package com.taskboard.repository;
 
 import com.taskboard.model.entity.Board;
+import com.taskboard.model.entity.User;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
+import org.hibernate.Hibernate;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -19,6 +23,12 @@ class BoardRepositoryTest {
 
     @Autowired
     private BoardRepository boardRepository;
+
+    @Autowired
+    private UserRepository userRepository;
+
+    @PersistenceContext
+    private EntityManager entityManager;
 
     @Test
     void findAllByArchivedFalseWithLists_ShouldReturnOnlyNonArchivedBoards() {
@@ -57,6 +67,62 @@ class BoardRepositoryTest {
 
         // Then
         assertThat(result).isEmpty();
+    }
+
+    /**
+     * The board queries join-fetch the owner because {@code BoardDTO} reads its username; without
+     * the fetch that costs a select per distinct owner.
+     *
+     * <p>The flush-and-clear is what gives the assertion teeth: the owner saved above is otherwise
+     * already in the persistence context, so {@code isInitialized} would hold even with no fetch
+     * join at all.
+     */
+    @Test
+    void findAllByArchivedFalseWithLists_ShouldFetchOwnerEagerly() {
+        User owner = userRepository.save(User.builder()
+                .username("owner-eager")
+                .email("owner-eager@example.com")
+                .password("x")
+                .fullName("Owner Eager")
+                .active(true)
+                .build());
+        boardRepository.save(Board.builder()
+                .name("Owned Board")
+                .owner(owner)
+                .archived(false)
+                .build());
+
+        entityManager.flush();
+        entityManager.clear();
+
+        List<Board> result = boardRepository.findAllByArchivedFalseWithLists();
+
+        assertThat(result).hasSize(1);
+        assertThat(Hibernate.isInitialized(result.get(0).getOwner()))
+                .as("owner must arrive initialised, not as a lazy proxy")
+                .isTrue();
+        assertThat(result.get(0).getOwner().getUsername()).isEqualTo("owner-eager");
+    }
+
+    /**
+     * {@code owner_id} is nullable, so the fetch has to be a LEFT join — an inner join would drop
+     * ownerless boards from every board listing.
+     */
+    @Test
+    void findAllByArchivedFalseWithLists_ShouldStillReturnBoardsWithoutOwner() {
+        boardRepository.save(Board.builder()
+                .name("Ownerless Board")
+                .archived(false)
+                .build());
+
+        entityManager.flush();
+        entityManager.clear();
+
+        List<Board> result = boardRepository.findAllByArchivedFalseWithLists();
+
+        assertThat(result).hasSize(1);
+        assertThat(result.get(0).getName()).isEqualTo("Ownerless Board");
+        assertThat(result.get(0).getOwner()).isNull();
     }
 
     @Test

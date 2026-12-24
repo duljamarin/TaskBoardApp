@@ -87,8 +87,7 @@ public class GlobalExceptionHandler {
             }
         });
 
-        return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(ErrorResponse.of(
-                HttpStatus.BAD_REQUEST, "Validation failed", request.getRequestURI(), validationErrors));
+        return validationFailed(validationErrors, request);
     }
 
     /**
@@ -105,8 +104,7 @@ public class GlobalExceptionHandler {
         ex.getConstraintViolations().forEach(violation ->
                 validationErrors.put(violation.getPropertyPath().toString(), violation.getMessage()));
 
-        return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(ErrorResponse.of(
-                HttpStatus.BAD_REQUEST, "Validation failed", request.getRequestURI(), validationErrors));
+        return validationFailed(validationErrors, request);
     }
 
     @ExceptionHandler(InvalidRequestException.class)
@@ -261,5 +259,15 @@ public class GlobalExceptionHandler {
             HttpStatus status, String message, HttpServletRequest request) {
         return ResponseEntity.status(status)
                 .body(ErrorResponse.of(status, message, request.getRequestURI()));
+    }
+
+    /**
+     * A 400 carrying per-field detail. Shared by the two validation handlers, which build the same
+     * response from different exception shapes.
+     */
+    private ResponseEntity<ErrorResponse> validationFailed(
+            Map<String, String> validationErrors, HttpServletRequest request) {
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(ErrorResponse.of(
+                HttpStatus.BAD_REQUEST, "Validation failed", request.getRequestURI(), validationErrors));
     }
 }

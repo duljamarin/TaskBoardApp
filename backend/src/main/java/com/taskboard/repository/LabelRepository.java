@@ -21,11 +21,6 @@ public interface LabelRepository extends JpaRepository<Label, Long> {
     List<Label> findByBoardIdOrderByNameAsc(Long boardId);
 
     /**
-     * Find a label by board and name (for uniqueness check).
-     */
-    Optional<Label> findByBoardIdAndName(Long boardId, String name);
-
-    /**
      * Check if a label name already exists in a board.
      */
     boolean existsByBoardIdAndName(Long boardId, String name);
@@ -35,5 +30,13 @@ public interface LabelRepository extends JpaRepository<Label, Long> {
      */
     @Query("SELECT l FROM Label l JOIN FETCH l.board WHERE l.id = :id")
     Optional<Label> findByIdWithBoard(@Param("id") Long id);
+
+    /**
+     * Lightweight lookup: get the board ID for a label without loading the entity graph.
+     * Mirrors {@code ListRepository.findBoardIdByListId} and
+     * {@code CardRepository.findBoardIdByCardId}, used by authorization checks.
+     */
+    @Query("SELECT l.board.id FROM Label l WHERE l.id = :labelId")
+    Optional<Long> findBoardIdByLabelId(@Param("labelId") Long labelId);
 }
 

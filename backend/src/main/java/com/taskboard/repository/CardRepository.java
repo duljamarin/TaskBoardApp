@@ -48,6 +48,33 @@ public interface CardRepository extends JpaRepository<Card, Long> {
     long countByListId(Long listId);
 
     /**
+     * A card's current slot — which list it is in and where — read as scalars.
+     *
+     * <p>Deliberately a projection rather than an entity read. Re-reading the entity inside the
+     * same transaction returns the instance already in the persistence context, still carrying the
+     * position this transaction read before it blocked on the list locks; even a pessimistic-lock
+     * query returns that managed instance rather than refreshing it. A scalar query is not served
+     * from the persistence context, so this is the committed state.
+     */
+    @Query("SELECT c.list.id AS listId, c.list.name AS listName, "
+           + "c.list.board.id AS boardId, c.position AS position "
+           + "FROM Card c WHERE c.id = :id")
+    Optional<CardSlotProjection> findSlotById(@Param("id") Long id);
+
+    /**
+     * Where a card sits: the list that holds it, that list's board, and the index within it.
+     */
+    interface CardSlotProjection {
+        Long getListId();
+
+        String getListName();
+
+        Long getBoardId();
+
+        Integer getPosition();
+    }
+
+    /**
      * Shift cards at or after {@code position} up by one, making room for an insert.
      *
      * <p>{@code clearAutomatically} so entities already loaded in this transaction do not keep

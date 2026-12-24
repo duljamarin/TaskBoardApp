@@ -3,6 +3,7 @@ package com.taskboard.service;
 import com.taskboard.exception.ResourceNotFoundException;
 import com.taskboard.model.dto.request.CreateBoardRequest;
 import com.taskboard.model.dto.response.BoardDTO;
+import com.taskboard.model.dto.response.BoardMemberDTO;
 import com.taskboard.model.entity.Board;
 import com.taskboard.model.entity.BoardMember;
 import com.taskboard.model.entity.ActivityType;
@@ -37,6 +38,9 @@ class BoardServiceTest {
 
     @Mock
     private BoardMemberRepository boardMemberRepository;
+
+    @Mock
+    private BoardMemberService boardMemberService;
 
     @Mock
     private UserRepository userRepository;
@@ -144,24 +148,22 @@ class BoardServiceTest {
             assertThat(member.username()).isEqualTo("testuser");
             assertThat(member.role()).isEqualTo(BoardMemberRole.OWNER.name());
         });
-        verify(boardMemberRepository, never()).findByBoardIdWithUser(anyLong());
+        verify(boardMemberService, never()).getMembers(anyLong());
     }
 
+    /**
+     * The owner-first ordering itself is {@code BoardMemberService}'s responsibility now and is
+     * asserted in {@code BoardMemberServiceTest}; this only pins down that {@code getBoardById}
+     * surfaces whatever that service returns, in the order it returns it.
+     */
     @Test
-    void getBoardById_ShouldIncludeMembersOwnerFirst() {
-        User other = User.builder()
-                .id(2L)
-                .username("anotheruser")
-                .fullName("Another User")
-                .active(true)
-                .build();
-
+    void getBoardById_ShouldIncludeMembersFromBoardMemberService() {
         when(boardRepository.findByIdWithListsAndCards(1L)).thenReturn(Optional.of(testBoard));
-        when(boardMemberRepository.findByBoardIdWithUser(1L)).thenReturn(List.of(
-                BoardMember.builder().id(2L).board(testBoard).user(other)
-                        .role(BoardMemberRole.MEMBER).build(),
-                BoardMember.builder().id(1L).board(testBoard).user(testUser)
-                        .role(BoardMemberRole.OWNER).build()));
+        when(boardMemberService.getMembers(1L)).thenReturn(List.of(
+                new BoardMemberDTO(1L, 1L, "testuser", "Test User",
+                        BoardMemberRole.OWNER.name(), null),
+                new BoardMemberDTO(2L, 2L, "anotheruser", "Another User",
+                        BoardMemberRole.MEMBER.name(), null)));
 
         BoardDTO result = boardService.getBoardById(1L);
 
@@ -174,19 +176,19 @@ class BoardServiceTest {
     void deleteBoard_ShouldArchiveBoard() {
         when(boardRepository.findByIdAndArchivedFalse(1L)).thenReturn(Optional.of(testBoard));
         when(boardRepository.save(any(Board.class))).thenReturn(testBoard);
-        when(userRepository.getReferenceById(1L)).thenReturn(testUser);
 
         boardService.deleteBoard(1L, 1L);
 
         verify(boardRepository).save(argThat(Board::isArchived));
 
-        // The archival is attributed to the acting user, by reference rather than a select.
-        verify(userRepository).getReferenceById(1L);
+        // The archival is attributed to the acting user by id. Resolving that id to a reference is
+        // ActivityLogService's job, so this service loads no user at all.
         verify(userRepository, never()).findById(anyLong());
+        verify(userRepository, never()).getReferenceById(anyLong());
         verify(activityLogService).record(argThat(record ->
                 record.type() == ActivityType.BOARD_ARCHIVED
                         && record.board() == testBoard
-                        && record.user() == testUser));
+                        && record.userId() == 1L));
     }
 }
 

@@ -14,6 +14,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.cache.annotation.Cacheable;
+import org.springframework.cache.annotation.Caching;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -33,11 +34,13 @@ public class BoardService {
 
     private final BoardRepository boardRepository;
     private final BoardMemberRepository boardMemberRepository;
+    private final BoardMemberService boardMemberService;
     private final UserRepository userRepository;
     private final ActivityLogService activityLogService;
     private final ApplicationEventPublisher eventPublisher;
 
-    @Cacheable(value = "boards", key = "'user:' + #userId + ':elevated:' + #isAdminOrModerator")
+    @Cacheable(value = "boardSummaries",
+            key = "'user:' + #userId + ':elevated:' + #isAdminOrModerator")
     @Transactional(readOnly = true)
     public List<BoardDTO> getAllBoards(Long userId, boolean isAdminOrModerator) {
         log.debug("Fetching boards for user {} (admin/mod: {})", userId, isAdminOrModerator);
@@ -50,9 +53,11 @@ public class BoardService {
             return List.of();
         }
 
-        // Batch-fetch cards and members for ALL boards in one query each (fixes N+1)
+        // Batch-fetch cards, their labels and assignees, and members for ALL boards in one query
+        // each (fixes N+1). The first two are called for their effect on the persistence context.
         List<Long> boardIds = boards.stream().map(Board::getId).toList();
         boardRepository.findListsWithCardsByBoardIds(boardIds);
+        boardRepository.findCardsWithLabelsAndAssigneesByBoardIds(boardIds);
         Map<Long, List<BoardMemberDTO>> membersByBoardId = membersByBoardId(boardIds);
 
         return boards.stream()
@@ -71,13 +76,14 @@ public class BoardService {
 
         if (!board.getLists().isEmpty()) {
             boardRepository.findListsWithCardsByBoardId(id);
-            boardRepository.findCardsWithLabelsByBoardId(id);
+            boardRepository.findCardsWithLabelsAndAssigneesByBoardIds(List.of(id));
         }
 
         return BoardDTO.fromWithDetails(board, members(id));
     }
 
-    @CacheEvict(value = "boards", allEntries = true)
+    // A brand-new id has no "boards" entry to evict, so only the per-user lists need clearing.
+    @CacheEvict(value = "boardSummaries", allEntries = true)
     @Transactional
     public BoardDTO createBoard(CreateBoardRequest request, Long ownerId) {
         log.info("Creating new board: {} for user: {}", request.name(), ownerId);
@@ -118,7 +124,10 @@ public class BoardService {
         return BoardDTO.fromWithMembers(board, List.of(BoardMemberDTO.from(ownerMember)));
     }
 
-    @CacheEvict(value = "boards", allEntries = true)
+    @Caching(evict = {
+            @CacheEvict(value = "boards", key = "#id"),
+            @CacheEvict(value = "boardSummaries", allEntries = true)
+    })
     @Transactional
     public BoardDTO updateBoard(Long id, UpdateBoardRequest request, Long actingUserId) {
         log.info("Updating board with id: {}", id);
@@ -137,7 +146,7 @@ public class BoardService {
 
         activityLogService.record(ActivityRecord.builder()
                 .board(board)
-                .user(actor(actingUserId))
+                .userId(actingUserId)
                 .type(ActivityType.BOARD_UPDATED)
                 .description(String.format("Board '%s' was updated", board.getName()))
                 .detail("board_name", board.getName())
@@ -146,7 +155,10 @@ public class BoardService {
         return BoardDTO.fromWithMembers(board, members(id));
     }
 
-    @CacheEvict(value = "boards", allEntries = true)
+    @Caching(evict = {
+            @CacheEvict(value = "boards", key = "#id"),
+            @CacheEvict(value = "boardSummaries", allEntries = true)
+    })
     @Transactional
     public void deleteBoard(Long id, Long actingUserId) {
         log.info("Archiving board with id: {}", id);
@@ -161,7 +173,7 @@ public class BoardService {
 
         activityLogService.record(ActivityRecord.builder()
                 .board(board)
-                .user(actor(actingUserId))
+                .userId(actingUserId)
                 .type(ActivityType.BOARD_ARCHIVED)
                 .description(String.format("Board '%s' was archived", board.getName()))
                 .detail("board_name", board.getName())
@@ -169,23 +181,14 @@ public class BoardService {
     }
 
     /**
-     * The user an activity entry is attributed to.
-     *
-     * <p>A reference, not a fetch: the activity row only needs the foreign key, so this avoids a
-     * select on every logged action.
-     */
-    private User actor(Long userId) {
-        return userId == null ? null : userRepository.getReferenceById(userId);
-    }
-
-    /**
      * Members of one board, most privileged role first then by username.
+     *
+     * <p>Delegated rather than repeated: {@link BoardMemberService#getMembers} is the same query,
+     * sort and mapping, and having two copies meant a change to the ordering had to be made twice.
+     * The batch variant below has no counterpart there, so it stays.
      */
     private List<BoardMemberDTO> members(Long boardId) {
-        return boardMemberRepository.findByBoardIdWithUser(boardId).stream()
-                .sorted(BoardMember.MOST_PRIVILEGED_FIRST)
-                .map(BoardMemberDTO::from)
-                .toList();
+        return boardMemberService.getMembers(boardId);
     }
 
     /**
@@ -202,7 +205,7 @@ public class BoardService {
     private void logBoardCreated(Board board, User creator) {
         activityLogService.record(ActivityRecord.builder()
                 .board(board)
-                .user(creator)
+                .userId(creator.getId())
                 .type(ActivityType.BOARD_CREATED)
                 .description(String.format("Board '%s' was created", board.getName()))
                 .detail("board_name", board.getName())

@@ -12,6 +12,7 @@ import com.taskboard.repository.LabelRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.cache.annotation.CacheEvict;
+import org.springframework.cache.annotation.Caching;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -47,7 +48,10 @@ public class LabelService {
     /**
      * Create a new label for a board.
      */
-    @CacheEvict(value = "boards", allEntries = true)
+    @Caching(evict = {
+            @CacheEvict(value = "boards", key = "#boardId"),
+            @CacheEvict(value = "boardSummaries", allEntries = true)
+    })
     @Transactional
     public LabelDTO createLabel(Long boardId, CreateLabelRequest request) {
         log.info("Creating label '{}' for board: {}", request.name(), boardId);
@@ -73,7 +77,10 @@ public class LabelService {
     /**
      * Update an existing label.
      */
-    @CacheEvict(value = "boards", allEntries = true)
+    @Caching(evict = {
+            @CacheEvict(value = "boards", key = "#result.boardId()"),
+            @CacheEvict(value = "boardSummaries", allEntries = true)
+    })
     @Transactional
     public LabelDTO updateLabel(Long labelId, CreateLabelRequest request) {
         log.info("Updating label with id: {}", labelId);
@@ -99,25 +106,42 @@ public class LabelService {
 
     /**
      * Delete a label.
+     *
+     * @return the id of the board the label belonged to, so the cache key can be derived from the
+     *         result — the same device {@code CommentService.deleteComment} uses. Callers are free
+     *         to ignore it.
      */
-    @CacheEvict(value = "boards", allEntries = true)
+    @Caching(evict = {
+            @CacheEvict(value = "boards", key = "#result"),
+            @CacheEvict(value = "boardSummaries", allEntries = true)
+    })
     @Transactional
-    public void deleteLabel(Long labelId) {
+    public Long deleteLabel(Long labelId) {
         log.info("Deleting label with id: {}", labelId);
 
-        Label label = labelRepository.findById(labelId)
+        // Fetched with its board so reading the board id below costs no extra select.
+        Label label = labelRepository.findByIdWithBoard(labelId)
                 .orElseThrow(() -> new ResourceNotFoundException("Label", "id", labelId));
+        Long boardId = label.getBoard().getId();
 
         labelRepository.delete(label);
         log.info("Deleted label: {}", label.getName());
+
+        return boardId;
     }
 
     /**
      * Assign a label to a card.
+     *
+     * @return the id of the board both belong to, so the cache key can be derived from the result.
+     *         Callers are free to ignore it.
      */
-    @CacheEvict(value = "boards", allEntries = true)
+    @Caching(evict = {
+            @CacheEvict(value = "boards", key = "#result"),
+            @CacheEvict(value = "boardSummaries", allEntries = true)
+    })
     @Transactional
-    public void assignLabelToCard(Long cardId, Long labelId) {
+    public Long assignLabelToCard(Long cardId, Long labelId) {
         log.info("Assigning label {} to card {}", labelId, cardId);
 
         Card card = cardRepository.findByIdWithDetails(cardId)
@@ -134,14 +158,22 @@ public class LabelService {
         card.getLabels().add(label);
         cardRepository.save(card);
         log.info("Assigned label '{}' to card '{}'", label.getName(), card.getTitle());
+
+        return card.getBoard().getId();
     }
 
     /**
      * Remove a label from a card.
+     *
+     * @return the id of the card's board, so the cache key can be derived from the result. Callers
+     *         are free to ignore it.
      */
-    @CacheEvict(value = "boards", allEntries = true)
+    @Caching(evict = {
+            @CacheEvict(value = "boards", key = "#result"),
+            @CacheEvict(value = "boardSummaries", allEntries = true)
+    })
     @Transactional
-    public void removeLabelFromCard(Long cardId, Long labelId) {
+    public Long removeLabelFromCard(Long cardId, Long labelId) {
         log.info("Removing label {} from card {}", labelId, cardId);
 
         Card card = cardRepository.findByIdWithDetails(cardId)
@@ -153,6 +185,8 @@ public class LabelService {
         card.getLabels().remove(label);
         cardRepository.save(card);
         log.info("Removed label '{}' from card '{}'", label.getName(), card.getTitle());
+
+        return card.getBoard().getId();
     }
 
     /**

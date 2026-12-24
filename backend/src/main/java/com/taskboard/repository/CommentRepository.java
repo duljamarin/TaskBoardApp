@@ -5,6 +5,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 import java.util.List;
+import java.util.Optional;
 /**
  * Repository for Comment entity.
  * Uses LEFT JOIN FETCH on author to prevent N+1 when rendering author info.
@@ -18,8 +19,16 @@ public interface CommentRepository extends JpaRepository<Comment, Long> {
      */
     @Query("SELECT c FROM Comment c LEFT JOIN FETCH c.author WHERE c.card.id = :cardId ORDER BY c.createdAt ASC")
     List<Comment> findByCardIdWithAuthor(@Param("cardId") Long cardId);
+
     /**
-     * Cheap count used to show the comment badge on cards in the board view.
+     * Whether the given user wrote the comment, decided in SQL so an authorization check costs one
+     * scalar query instead of loading the whole Comment.
+     *
+     * <p>The three outcomes stay distinguishable, which a bare author-id projection could not do:
+     * an empty Optional means no such comment (callers raise 404), {@code false} means it exists
+     * but belongs to someone else, and a null author compares as {@code false}.
      */
-    long countByCardId(Long cardId);
+    @Query("SELECT CASE WHEN c.author.id = :userId THEN true ELSE false END " +
+           "FROM Comment c WHERE c.id = :commentId")
+    Optional<Boolean> isAuthoredBy(@Param("commentId") Long commentId, @Param("userId") Long userId);
 }

@@ -28,7 +28,8 @@ public interface OutboxEventRepository extends JpaRepository<OutboxEvent, Long> 
      */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @QueryHints(@QueryHint(name = "jakarta.persistence.lock.timeout", value = "-2"))
-    @Query("SELECT e FROM OutboxEvent e WHERE e.publishedAt IS NULL ORDER BY e.createdAt ASC")
+    @Query("SELECT e FROM OutboxEvent e WHERE e.publishedAt IS NULL AND e.failedAt IS NULL "
+            + "ORDER BY e.createdAt ASC")
     List<OutboxEvent> findPendingForUpdate(Pageable pageable);
 
     /**
@@ -39,4 +40,9 @@ public interface OutboxEventRepository extends JpaRepository<OutboxEvent, Long> 
     int deletePublishedBefore(@Param("cutoff") OffsetDateTime cutoff);
 
     long countByPublishedAtIsNull();
+
+    /**
+     * How many events the relay has given up on — worth alerting on, since nothing retries them.
+     */
+    long countByFailedAtIsNotNull();
 }

@@ -2,7 +2,15 @@
   "permissions": {
     "allow": [
       "Bash(python3 -c \"import sys,json; d=json.load\\(sys.stdin\\); print\\(json.dumps\\(d.get\\('scripts',{}\\), indent=2\\)\\)\")",
-      "Bash(ls ~/.m2/repository/org/springframework/amqp/spring-amqp/ ~/.m2/repository/org/springframework/amqp/spring-rabbit/ 2>&1)"
+      "Bash(ls ~/.m2/repository/org/springframework/amqp/spring-amqp/ ~/.m2/repository/org/springframework/amqp/spring-rabbit/ 2>&1)",
+      "Bash(JAVA_HOME=\"/c/Users/User/.jdks/openjdk-25.0.1\" ./mvnw.cmd -o test -Dtest=BoardCacheEvictionTest)",
+      "Bash(JAVA_HOME=\"/c/Users/User/.jdks/openjdk-25.0.1\" ./mvnw.cmd -o test)",
+      "Bash(docker exec *)",
+      "Bash(./mvnw -o -q dependency:tree -Dincludes='*flyway*,*spring-boot*')",
+      "Bash(grep -E \"^\\\\[INFO\\\\] [+\\\\\\\\\\\\\\\\|]|BUILD|flyway\")",
+      "Bash(npx tsc *)",
+      "Bash(docker compose *)",
+      "Bash(npm run *)"
     ]
   }
 }

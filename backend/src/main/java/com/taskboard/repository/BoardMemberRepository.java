@@ -36,11 +36,6 @@ public interface BoardMemberRepository extends JpaRepository<BoardMember, Long> 
            "WHERE bm.board.id IN :boardIds")
     List<BoardMember> findByBoardIdInWithUser(@Param("boardIds") List<Long> boardIds);
 
-    @Query("SELECT bm.user.id FROM BoardMember bm WHERE bm.board.id = :boardId")
-    List<Long> findUserIdsByBoardId(@Param("boardId") Long boardId);
-
     @Query("SELECT bm.role FROM BoardMember bm WHERE bm.board.id = :boardId AND bm.user.id = :userId")
     Optional<BoardMemberRole> findRoleByBoardIdAndUserId(@Param("boardId") Long boardId, @Param("userId") Long userId);
-
-    void deleteByBoardIdAndUserId(Long boardId, Long userId);
 }

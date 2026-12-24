@@ -2,7 +2,6 @@ package com.taskboard.security;
 
 import com.taskboard.exception.ResourceNotFoundException;
 import com.taskboard.model.entity.BoardMemberRole;
-import com.taskboard.model.entity.Comment;
 import com.taskboard.repository.BoardMemberRepository;
 import com.taskboard.repository.BoardRepository;
 import com.taskboard.repository.CardRepository;
@@ -44,10 +43,6 @@ public class AuthorizationService {
 
     public boolean isAdmin() {
         return hasAuthority(ROLE_ADMIN);
-    }
-
-    public boolean isModerator() {
-        return hasAuthority(ROLE_MODERATOR);
     }
 
     public boolean isAdminOrModerator() {
@@ -126,23 +121,29 @@ public class AuthorizationService {
      */
     @Transactional(readOnly = true)
     public boolean canModifyLabel(Long labelId) {
-        var label = labelRepository.findByIdWithBoard(labelId)
+        Long boardId = labelRepository.findBoardIdByLabelId(labelId)
                 .orElseThrow(() -> new ResourceNotFoundException("Label", "id", labelId));
-        return hasRoleOnBoard(label.getBoard().getId(), BoardMemberRole.EDITOR);
+        return hasRoleOnBoard(boardId, BoardMemberRole.EDITOR);
     }
 
+    /**
+     * Whether the current user may change a comment: its author, or an admin.
+     */
     @Transactional(readOnly = true)
     public boolean canModifyComment(Long commentId) {
-        if (isAdmin()) return true;
-        UserPrincipal user = getCurrentUser();
-        Comment comment = commentRepository.findById(commentId)
-                .orElseThrow(() -> new ResourceNotFoundException("Comment", "id", commentId));
-        return comment.getAuthor() != null
-                && comment.getAuthor().getId().equals(user.id());
+        return isAdmin() || isCommentAuthor(commentId);
     }
 
-    public Long getCurrentUserId() {
-        return getCurrentUser().id();
+    /**
+     * Whether the current user wrote the comment.
+     *
+     * <p>Separate from {@link #canModifyComment} because editing is author-only: an admin may
+     * delete a comment but not rewrite someone's words.
+     */
+    @Transactional(readOnly = true)
+    public boolean isCommentAuthor(Long commentId) {
+        return commentRepository.isAuthoredBy(commentId, getCurrentUser().id())
+                .orElseThrow(() -> new ResourceNotFoundException("Comment", "id", commentId));
     }
 
     public UserPrincipal getCurrentUser() {
@@ -176,24 +177,6 @@ public class AuthorizationService {
         return cardRepository.findBoardIdByCardId(cardId)
                 .filter(boardId -> canAccessBoard(boardId, user))
                 .isPresent();
-    }
-
-    public void requireBoardAccess(Long boardId) {
-        if (!canAccessBoard(boardId)) {
-            throw new AccessDeniedException("You do not have permission to access this board");
-        }
-    }
-
-    public void requireBoardAccess(Long boardId, UserPrincipal user) {
-        if (!canAccessBoard(boardId, user)) {
-            throw new AccessDeniedException("You do not have permission to access this board");
-        }
-    }
-
-    public void requireBoardModification(Long boardId) {
-        if (!canModifyBoard(boardId)) {
-            throw new AccessDeniedException("You do not have permission to modify this board");
-        }
     }
 
     /**

@@ -21,28 +21,26 @@ import java.util.Optional;
 public interface BoardRepository extends JpaRepository<Board, Long> {
 
     /**
-     * Find all non-archived boards with lists eagerly loaded.
+     * Find all non-archived boards with lists and owner eagerly loaded.
+     *
+     * <p>The owner is fetched because {@code BoardDTO} reads {@code owner.getUsername()}; left
+     * outside the query it costs a select per distinct owner. It is a to-one next to the single
+     * {@code b.lists} collection, so it adds no rows — the owner columns simply repeat across the
+     * list rows the query already returns. {@code LEFT} because {@code owner_id} is nullable.
      */
     @Query("SELECT DISTINCT b FROM Board b " +
            "LEFT JOIN FETCH b.lists " +
+           "LEFT JOIN FETCH b.owner " +
            "WHERE b.archived = false " +
            "ORDER BY b.id DESC")
     List<Board> findAllByArchivedFalseWithLists();
 
     /**
-     * Find non-archived boards owned by a specific user, with lists eagerly loaded.
+     * Find non-archived boards where the user is a member, with lists and owner eagerly loaded.
      */
     @Query("SELECT DISTINCT b FROM Board b " +
            "LEFT JOIN FETCH b.lists " +
-           "WHERE b.owner.id = :ownerId AND b.archived = false " +
-           "ORDER BY b.id DESC")
-    List<Board> findByOwnerIdAndArchivedFalseWithLists(@Param("ownerId") Long ownerId);
-
-    /**
-     * Find non-archived boards where the user is a member, with lists eagerly loaded.
-     */
-    @Query("SELECT DISTINCT b FROM Board b " +
-           "LEFT JOIN FETCH b.lists " +
+           "LEFT JOIN FETCH b.owner " +
            "JOIN BoardMember bm ON bm.board = b " +
            "WHERE bm.user.id = :userId AND b.archived = false " +
            "ORDER BY b.id DESC")
@@ -52,11 +50,12 @@ public interface BoardRepository extends JpaRepository<Board, Long> {
      * Find a specific non-archived board by ID.
      */
     Optional<Board> findByIdAndArchivedFalse(Long id);
-     /** Find board with all lists eagerly loaded (first step).
+     /** Find board with all lists and the owner eagerly loaded (first step).
      * We cannot fetch multiple bags in one query, so we split it into two queries.
      */
     @Query("SELECT DISTINCT b FROM Board b " +
            "LEFT JOIN FETCH b.lists " +
+           "LEFT JOIN FETCH b.owner " +
            "WHERE b.id = :id AND b.archived = false")
     Optional<Board> findByIdWithListsAndCards(Long id);
 
@@ -80,13 +79,20 @@ public interface BoardRepository extends JpaRepository<Board, Long> {
     List<BoardList> findListsWithCardsByBoardIds(@Param("boardIds") List<Long> boardIds);
 
     /**
-     * Fetch cards with their labels for a specific board (third step).
-     * Prevents N+1 queries when accessing card.labels during DTO conversion.
+     * Fetch cards with their labels and assignees across several boards (third step).
+     *
+     * <p>Both are read by {@code CardDTO.from} during DTO conversion; without this they cost a
+     * select per batch of cards for labels and another per batch of distinct assignees.
+     * {@code c.assignedTo} is a to-one and {@code c.labels} a {@code Set}, so the pair is safe to
+     * fetch together — only two collections in one query would produce a cartesian product.
+     *
+     * <p>Called for its effect on the persistence context; the returned list is discarded.
      */
     @Query("SELECT DISTINCT c FROM Card c " +
+           "LEFT JOIN FETCH c.assignedTo " +
            "LEFT JOIN FETCH c.labels " +
-           "WHERE c.list.board.id = :boardId")
-    List<Card> findCardsWithLabelsByBoardId(Long boardId);
+           "WHERE c.list.board.id IN :boardIds")
+    List<Card> findCardsWithLabelsAndAssigneesByBoardIds(@Param("boardIds") List<Long> boardIds);
 
     /**
      * Lock a board row for update to serialize concurrent list position changes.

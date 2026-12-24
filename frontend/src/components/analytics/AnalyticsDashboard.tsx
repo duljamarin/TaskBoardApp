@@ -1,5 +1,20 @@
 import React, { useEffect, useState } from 'react';
-import { analyticsApi, AnalyticsOverview, CardMetrics } from '../../api/analytics';
+import { analyticsApi, AnalyticsOverview, CardMetrics, PriorityDistribution } from '../../api/analytics';
+
+/**
+ * The priority buckets to chart, highest first. Declared once so adding a priority is a
+ * one-line change here rather than three edits inside the JSX.
+ */
+const PRIORITY_BARS: ReadonlyArray<{
+  key: keyof PriorityDistribution;
+  label: string;
+  color: string;
+}> = [
+  { key: 'critical', label: 'Critical Priority', color: 'bg-red-700' },
+  { key: 'high', label: 'High Priority', color: 'bg-red-500' },
+  { key: 'medium', label: 'Medium Priority', color: 'bg-yellow-500' },
+  { key: 'low', label: 'Low Priority', color: 'bg-green-500' },
+];
 
 export const AnalyticsDashboard: React.FC = () => {
   const [overview, setOverview] = useState<AnalyticsOverview | null>(null);
@@ -64,10 +79,11 @@ export const AnalyticsDashboard: React.FC = () => {
     );
   }
 
-  const totalPriorityCards = cardMetrics
-    ? cardMetrics.priorityDistribution.low +
-      cardMetrics.priorityDistribution.medium +
-      cardMetrics.priorityDistribution.high
+  // Summed over whatever keys the server sent rather than three named ones, so the percentages
+  // stay correct when a priority is added to the backend enum.
+  const priorityDistribution = cardMetrics?.priorityDistribution;
+  const totalPriorityCards = priorityDistribution
+    ? Object.values(priorityDistribution).reduce((sum, count) => sum + (count ?? 0), 0)
     : 0;
 
   return (
@@ -140,26 +156,17 @@ export const AnalyticsDashboard: React.FC = () => {
       {/* Card Priority Distribution */}
       <div className="bg-white rounded-lg shadow-md p-6 mb-8">
         <h2 className="text-xl font-semibold text-gray-900 mb-4">Card Priority Distribution</h2>
-        {cardMetrics && totalPriorityCards > 0 ? (
+        {priorityDistribution && totalPriorityCards > 0 ? (
           <div className="space-y-4">
-            <PriorityBar
-              label="High Priority"
-              count={cardMetrics.priorityDistribution.high}
-              total={totalPriorityCards}
-              color="bg-red-500"
-            />
-            <PriorityBar
-              label="Medium Priority"
-              count={cardMetrics.priorityDistribution.medium}
-              total={totalPriorityCards}
-              color="bg-yellow-500"
-            />
-            <PriorityBar
-              label="Low Priority"
-              count={cardMetrics.priorityDistribution.low}
-              total={totalPriorityCards}
-              color="bg-green-500"
-            />
+            {PRIORITY_BARS.map(({ key, label, color }) => (
+              <PriorityBar
+                key={key}
+                label={label}
+                count={priorityDistribution[key] ?? 0}
+                total={totalPriorityCards}
+                color={color}
+              />
+            ))}
           </div>
         ) : (
           <p className="text-gray-500">No card data available yet</p>

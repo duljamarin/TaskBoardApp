@@ -1,4 +1,5 @@
 import api from './axios';
+import { Priority } from '../types';
 
 export interface AnalyticsOverview {
   totalCardsCreated: number;
@@ -9,14 +10,20 @@ export interface AnalyticsOverview {
   timestamp: number;
 }
 
+/**
+ * Per-priority counts, keyed by the lowercased `Priority` enum name.
+ *
+ * The backend derives these keys from the enum itself (`AnalyticsService` iterates
+ * `Priority.values()`), so every constant is always present and a newly added priority shows up
+ * without a frontend change. Keying off `Priority` rather than hand-listing the buckets is what
+ * matters here: the previous hand-written `{ low, medium, high }` silently dropped `critical`.
+ */
+export type PriorityDistribution = Record<Lowercase<Priority>, number>;
+
 export interface CardMetrics {
   totalCreated: number;
   totalMoved: number;
-  priorityDistribution: {
-    low: number;
-    medium: number;
-    high: number;
-  };
+  priorityDistribution: PriorityDistribution;
   timestamp: number;
 }
 
@@ -56,4 +63,3 @@ export const analyticsApi = {
     await api.delete('/analytics/reset');
   },
 };
-

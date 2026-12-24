@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { Board, List, Card, CreateBoardRequest, CreateListRequest, CreateCardRequest, UpdateCardRequest, CardMoveRequest } from '../types';
 import { boardApi, listApi, cardApi } from '../api';
+import { errorMessage, isConflict } from '../api/errors';
 
 interface BoardState {
   boards: Board[];
@@ -29,6 +30,9 @@ interface BoardState {
   // Local state update
   moveCardLocally: (cardId: number, sourceListId: number, destListId: number, newPosition: number) => void;
   clearError: () => void;
+
+  /** Re-reads the open board when a write fails with 409; a no-op for any other error. */
+  resyncOnConflict: (error: unknown) => Promise<void>;
 }
 
 export const useBoardStore = create<BoardState>((set, get) => ({
@@ -37,14 +41,32 @@ export const useBoardStore = create<BoardState>((set, get) => ({
   loading: false,
   error: null,
 
+  /**
+   * Re-read the open board after a write lost a race.
+   *
+   * `Board`, `BoardList`, `Card` and `Comment` all carry a JPA `@Version`, so a write against a row
+   * another user already changed comes back as 409. The local copy is stale at that point, and
+   * reporting the error without re-reading leaves the user acting on data the server has moved on
+   * from.
+   */
+  resyncOnConflict: async (error: unknown) => {
+    if (!isConflict(error)) return;
+    const { currentBoard } = get();
+    if (!currentBoard) return;
+    try {
+      set({ currentBoard: await boardApi.getById(currentBoard.id) });
+    } catch {
+      // Best-effort: the original 409 is what the user is told about.
+    }
+  },
+
   fetchBoards: async () => {
     set({ loading: true, error: null });
     try {
       const boards = await boardApi.getAll();
       set({ boards, loading: false });
     } catch (error: unknown) {
-      const errorMessage = error instanceof Error ? error.message : 'Failed to fetch boards';
-      set({ error: errorMessage, loading: false });
+      set({ error: errorMessage(error, 'Failed to fetch boards'), loading: false });
     }
   },
 
@@ -54,8 +76,7 @@ export const useBoardStore = create<BoardState>((set, get) => ({
       const board = await boardApi.getById(id);
       set({ currentBoard: board, loading: false });
     } catch (error: unknown) {
-      const errorMessage = error instanceof Error ? error.message : 'Failed to fetch board';
-      set({ error: errorMessage, loading: false });
+      set({ error: errorMessage(error, 'Failed to fetch board'), loading: false });
     }
   },
 
@@ -69,8 +90,7 @@ export const useBoardStore = create<BoardState>((set, get) => ({
       }));
       return board;
     } catch (error: unknown) {
-      const errorMessage = error instanceof Error ? error.message : 'Failed to create board';
-      set({ error: errorMessage, loading: false });
+      set({ error: errorMessage(error, 'Failed to create board'), loading: false });
       throw error;
     }
   },
@@ -85,8 +105,8 @@ export const useBoardStore = create<BoardState>((set, get) => ({
         loading: false,
       }));
     } catch (error: unknown) {
-      const errorMessage = error instanceof Error ? error.message : 'Failed to update board';
-      set({ error: errorMessage, loading: false });
+      set({ error: errorMessage(error, 'Failed to update board'), loading: false });
+      await get().resyncOnConflict(error);
       throw error;
     }
   },
@@ -101,8 +121,7 @@ export const useBoardStore = create<BoardState>((set, get) => ({
         loading: false,
       }));
     } catch (error: unknown) {
-      const errorMessage = error instanceof Error ? error.message : 'Failed to delete board';
-      set({ error: errorMessage, loading: false });
+      set({ error: errorMessage(error, 'Failed to delete board'), loading: false });
       throw error;
     }
   },
@@ -125,8 +144,7 @@ export const useBoardStore = create<BoardState>((set, get) => ({
       });
       return list;
     } catch (error: unknown) {
-      const errorMessage = error instanceof Error ? error.message : 'Failed to create list';
-      set({ error: errorMessage, loading: false });
+      set({ error: errorMessage(error, 'Failed to create list'), loading: false });
       throw error;
     }
   },
@@ -150,8 +168,8 @@ export const useBoardStore = create<BoardState>((set, get) => ({
         return { loading: false };
       });
     } catch (error: unknown) {
-      const errorMessage = error instanceof Error ? error.message : 'Failed to update list';
-      set({ error: errorMessage, loading: false });
+      set({ error: errorMessage(error, 'Failed to update list'), loading: false });
+      await get().resyncOnConflict(error);
       throw error;
     }
   },
@@ -173,8 +191,8 @@ export const useBoardStore = create<BoardState>((set, get) => ({
         return { loading: false };
       });
     } catch (error: unknown) {
-      const errorMessage = error instanceof Error ? error.message : 'Failed to delete list';
-      set({ error: errorMessage, loading: false });
+      set({ error: errorMessage(error, 'Failed to delete list'), loading: false });
+      await get().resyncOnConflict(error);
       throw error;
     }
   },
@@ -201,8 +219,7 @@ export const useBoardStore = create<BoardState>((set, get) => ({
       });
       return card;
     } catch (error: unknown) {
-      const errorMessage = error instanceof Error ? error.message : 'Failed to create card';
-      set({ error: errorMessage, loading: false });
+      set({ error: errorMessage(error, 'Failed to create card'), loading: false });
       throw error;
     }
   },
@@ -227,8 +244,8 @@ export const useBoardStore = create<BoardState>((set, get) => ({
         return { loading: false };
       });
     } catch (error: unknown) {
-      const errorMessage = error instanceof Error ? error.message : 'Failed to update card';
-      set({ error: errorMessage, loading: false });
+      set({ error: errorMessage(error, 'Failed to update card'), loading: false });
+      await get().resyncOnConflict(error);
       throw error;
     }
   },
@@ -243,8 +260,7 @@ export const useBoardStore = create<BoardState>((set, get) => ({
         set({ currentBoard: board });
       }
     } catch (error: unknown) {
-      const errorMessage = error instanceof Error ? error.message : 'Failed to move card';
-      set({ error: errorMessage });
+      set({ error: errorMessage(error, 'Failed to move card') });
       throw error;
     }
   },
@@ -269,8 +285,8 @@ export const useBoardStore = create<BoardState>((set, get) => ({
         return { loading: false };
       });
     } catch (error: unknown) {
-      const errorMessage = error instanceof Error ? error.message : 'Failed to delete card';
-      set({ error: errorMessage, loading: false });
+      set({ error: errorMessage(error, 'Failed to delete card'), loading: false });
+      await get().resyncOnConflict(error);
       throw error;
     }
   },
@@ -279,7 +295,11 @@ export const useBoardStore = create<BoardState>((set, get) => ({
     set((state) => {
       if (!state.currentBoard) return state;
 
-      const lists = [...state.currentBoard.lists];
+      // Clone each list and its card array before touching them. `[...lists]` alone is a shallow
+      // copy: the `cards` arrays are still the ones held in state, so splicing them mutated the
+      // previous snapshot in place. With concurrent updates that let a WebSocket-driven re-render
+      // read half-applied state, and left a rejected drag with nothing to roll back to.
+      const lists = state.currentBoard.lists.map((l) => ({ ...l, cards: [...l.cards] }));
       const sourceList = lists.find((l) => l.id === sourceListId);
       const destList = lists.find((l) => l.id === destListId);
 
@@ -289,15 +309,10 @@ export const useBoardStore = create<BoardState>((set, get) => ({
       if (cardIndex === -1) return state;
 
       const [card] = sourceList.cards.splice(cardIndex, 1);
-      card.listId = destListId;
-      card.position = newPosition;
+      destList.cards.splice(newPosition, 0, { ...card, listId: destListId, position: newPosition });
 
-      destList.cards.splice(newPosition, 0, card);
-
-      // Update positions
-      destList.cards.forEach((c, i) => {
-        c.position = i;
-      });
+      // Renumber so positions stay contiguous after the splice.
+      destList.cards = destList.cards.map((c, i) => (c.position === i ? c : { ...c, position: i }));
 
       return {
         currentBoard: {
@@ -310,4 +325,3 @@ export const useBoardStore = create<BoardState>((set, get) => ({
 
   clearError: () => set({ error: null }),
 }));
-

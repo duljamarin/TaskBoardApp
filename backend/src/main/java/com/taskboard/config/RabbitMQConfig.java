@@ -27,8 +27,29 @@ public class RabbitMQConfig {
     @Value("${taskboard.rabbitmq.queue.analytics:taskboard.analytics}")
     private String analyticsQueue;
 
-    public static final String DEAD_LETTER_EXCHANGE = "taskboard.dlx";
-    public static final String DEAD_LETTER_QUEUE = "taskboard.dlq";
+    // Routing keys are read from the same properties EventPublisher publishes with. Hardcoding
+    // them here meant a change to taskboard.rabbitmq.routing-key.* would publish to a key nothing
+    // was bound to, and EventPublisher would then reject the event as unroutable.
+    @Value("${taskboard.rabbitmq.routing-key.card-moved:card.moved}")
+    private String cardMovedRoutingKey;
+
+    @Value("${taskboard.rabbitmq.routing-key.card-created:card.created}")
+    private String cardCreatedRoutingKey;
+
+    @Value("${taskboard.rabbitmq.routing-key.board-created:board.created}")
+    private String boardCreatedRoutingKey;
+
+    @Value("${taskboard.rabbitmq.routing-key.comment-added:comment.added}")
+    private String commentAddedRoutingKey;
+
+    @Value("${taskboard.rabbitmq.exchange.dead-letter:taskboard.dlx}")
+    private String deadLetterExchange;
+
+    @Value("${taskboard.rabbitmq.queue.dead-letter:taskboard.dlq}")
+    private String deadLetterQueue;
+
+    @Value("${taskboard.rabbitmq.routing-key.dead-letter:dlq}")
+    private String deadLetterRoutingKey;
 
     // Exchanges
     @Bean
@@ -43,29 +64,29 @@ public class RabbitMQConfig {
 
     @Bean
     public DirectExchange deadLetterExchange() {
-        return new DirectExchange(DEAD_LETTER_EXCHANGE, true, false);
+        return new DirectExchange(deadLetterExchange, true, false);
     }
 
     // Queues
     @Bean
     public Queue notificationsQueue() {
         return QueueBuilder.durable(notificationsQueue)
-                .withArgument("x-dead-letter-exchange", DEAD_LETTER_EXCHANGE)
-                .withArgument("x-dead-letter-routing-key", "dlq")
+                .withArgument("x-dead-letter-exchange", deadLetterExchange)
+                .withArgument("x-dead-letter-routing-key", deadLetterRoutingKey)
                 .build();
     }
 
     @Bean
     public Queue analyticsQueue() {
         return QueueBuilder.durable(analyticsQueue)
-                .withArgument("x-dead-letter-exchange", DEAD_LETTER_EXCHANGE)
-                .withArgument("x-dead-letter-routing-key", "dlq")
+                .withArgument("x-dead-letter-exchange", deadLetterExchange)
+                .withArgument("x-dead-letter-routing-key", deadLetterRoutingKey)
                 .build();
     }
 
     @Bean
     public Queue deadLetterQueue() {
-        return QueueBuilder.durable(DEAD_LETTER_QUEUE).build();
+        return QueueBuilder.durable(deadLetterQueue).build();
     }
 
     // Bindings for card events
@@ -73,28 +94,28 @@ public class RabbitMQConfig {
     public Binding notificationsCardMovedBinding(Queue notificationsQueue, DirectExchange cardEventsExchange) {
         return BindingBuilder.bind(notificationsQueue)
                 .to(cardEventsExchange)
-                .with("card.moved");
+                .with(cardMovedRoutingKey);
     }
 
     @Bean
     public Binding notificationsCardCreatedBinding(Queue notificationsQueue, DirectExchange cardEventsExchange) {
         return BindingBuilder.bind(notificationsQueue)
                 .to(cardEventsExchange)
-                .with("card.created");
+                .with(cardCreatedRoutingKey);
     }
 
     @Bean
     public Binding analyticsCardMovedBinding(Queue analyticsQueue, DirectExchange cardEventsExchange) {
         return BindingBuilder.bind(analyticsQueue)
                 .to(cardEventsExchange)
-                .with("card.moved");
+                .with(cardMovedRoutingKey);
     }
 
     @Bean
     public Binding analyticsCardCreatedBinding(Queue analyticsQueue, DirectExchange cardEventsExchange) {
         return BindingBuilder.bind(analyticsQueue)
                 .to(cardEventsExchange)
-                .with("card.created");
+                .with(cardCreatedRoutingKey);
     }
 
     // Bindings for board events
@@ -102,14 +123,14 @@ public class RabbitMQConfig {
     public Binding notificationsBoardCreatedBinding(Queue notificationsQueue, DirectExchange boardEventsExchange) {
         return BindingBuilder.bind(notificationsQueue)
                 .to(boardEventsExchange)
-                .with("board.created");
+                .with(boardCreatedRoutingKey);
     }
 
     @Bean
     public Binding analyticsBoardCreatedBinding(Queue analyticsQueue, DirectExchange boardEventsExchange) {
         return BindingBuilder.bind(analyticsQueue)
                 .to(boardEventsExchange)
-                .with("board.created");
+                .with(boardCreatedRoutingKey);
     }
 
     // Bindings for comment events
@@ -118,7 +139,7 @@ public class RabbitMQConfig {
     public Binding notificationsCommentAddedBinding(Queue notificationsQueue, DirectExchange cardEventsExchange) {
         return BindingBuilder.bind(notificationsQueue)
                 .to(cardEventsExchange)
-                .with("comment.added");
+                .with(commentAddedRoutingKey);
     }
 
     // Dead letter binding
@@ -126,7 +147,7 @@ public class RabbitMQConfig {
     public Binding deadLetterBinding(Queue deadLetterQueue, DirectExchange deadLetterExchange) {
         return BindingBuilder.bind(deadLetterQueue)
                 .to(deadLetterExchange)
-                .with("dlq");
+                .with(deadLetterRoutingKey);
     }
 
     /**

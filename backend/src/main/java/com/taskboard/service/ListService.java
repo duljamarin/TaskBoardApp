@@ -6,11 +6,12 @@ import com.taskboard.model.dto.request.UpdateListRequest;
 import com.taskboard.model.dto.response.ListDTO;
 import com.taskboard.model.entity.*;
 import com.taskboard.repository.BoardRepository;
+import com.taskboard.repository.CardRepository;
 import com.taskboard.repository.ListRepository;
-import com.taskboard.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.cache.annotation.CacheEvict;
+import org.springframework.cache.annotation.Caching;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -27,7 +28,7 @@ public class ListService {
 
     private final ListRepository listRepository;
     private final BoardRepository boardRepository;
-    private final UserRepository userRepository;
+    private final CardRepository cardRepository;
     private final ActivityLogService activityLogService;
 
     /**
@@ -55,13 +56,22 @@ public class ListService {
         log.debug("Fetching list with id: {}", id);
         BoardList list = listRepository.findByIdWithCards(id)
                 .orElseThrow(() -> new ResourceNotFoundException("List", "id", id));
+
+        // ListDTO.fromWithCards maps every card through CardDTO.from, which reads the lazy
+        // assignee and labels. Warm both in one query rather than folding the fetches into
+        // findByIdWithCards, where the cards bag and the labels set would multiply out.
+        cardRepository.findByListIdWithDetails(id);
+
         return ListDTO.fromWithCards(list);
     }
 
     /**
      * Create a new list.
      */
-    @CacheEvict(value = "boards", allEntries = true)
+    @Caching(evict = {
+            @CacheEvict(value = "boards", key = "#request.boardId()"),
+            @CacheEvict(value = "boardSummaries", allEntries = true)
+    })
     @Transactional
     public ListDTO createList(CreateListRequest request, Long actingUserId) {
         log.info("Creating new list: {} for board: {}", request.name(), request.boardId());
@@ -95,7 +105,7 @@ public class ListService {
 
         activityLogService.record(ActivityRecord.builder()
                 .board(board)
-                .user(actor(actingUserId))
+                .userId(actingUserId)
                 .type(ActivityType.LIST_CREATED)
                 .description(String.format("List '%s' was created", list.getName()))
                 .detail("list_name", list.getName())
@@ -112,7 +122,10 @@ public class ListService {
      * ordering. Setting the field without shifting its siblings — as this method used to do —
      * left two lists claiming the same position.
      */
-    @CacheEvict(value = "boards", allEntries = true)
+    @Caching(evict = {
+            @CacheEvict(value = "boards", key = "#result.boardId()"),
+            @CacheEvict(value = "boardSummaries", allEntries = true)
+    })
     @Transactional
     public ListDTO updateList(Long id, UpdateListRequest request, Long actingUserId) {
         log.info("Updating list with id: {}", id);
@@ -132,7 +145,7 @@ public class ListService {
 
         activityLogService.record(ActivityRecord.builder()
                 .board(list.getBoard())
-                .user(actor(actingUserId))
+                .userId(actingUserId)
                 .type(ActivityType.LIST_UPDATED)
                 .description(String.format("List '%s' was updated", list.getName()))
                 .detail("list_name", list.getName())
@@ -142,11 +155,17 @@ public class ListService {
     }
 
     /**
-     * Delete a list.
+     * Delete a list and close the gap its position left.
+     *
+     * @return the id of the board the list belonged to, so the cache key can be derived from the
+     *         result. Callers are free to ignore it.
      */
-    @CacheEvict(value = "boards", allEntries = true)
+    @Caching(evict = {
+            @CacheEvict(value = "boards", key = "#result"),
+            @CacheEvict(value = "boardSummaries", allEntries = true)
+    })
     @Transactional
-    public void deleteList(Long id, Long actingUserId) {
+    public Long deleteList(Long id, Long actingUserId) {
         log.info("Deleting list with id: {}", id);
 
         BoardList list = listRepository.findById(id)
@@ -170,11 +189,13 @@ public class ListService {
 
         activityLogService.record(ActivityRecord.builder()
                 .board(board)
-                .user(actor(actingUserId))
+                .userId(actingUserId)
                 .type(ActivityType.LIST_DELETED)
                 .description(String.format("List '%s' was deleted", listName))
                 .detail("list_name", listName)
                 .build());
+
+        return board.getId();
     }
 
     /**
@@ -206,12 +227,5 @@ public class ListService {
             listRepository.shiftUpBetween(boardId, oldPosition, newPosition);
         }
         list.setPosition(newPosition);
-    }
-
-    /**
-     * The user an activity entry is attributed to, as a reference so logging costs no select.
-     */
-    private User actor(Long userId) {
-        return userId == null ? null : userRepository.getReferenceById(userId);
     }
 }

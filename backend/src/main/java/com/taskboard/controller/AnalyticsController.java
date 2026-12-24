@@ -1,23 +1,27 @@
 package com.taskboard.controller;
 
-import com.taskboard.messaging.consumer.AnalyticsConsumer;
-import com.taskboard.model.entity.Priority;
-import com.taskboard.service.ListService;
+import com.taskboard.model.dto.response.AnalyticsMetricsResponse;
+import com.taskboard.model.dto.response.AnalyticsOverviewResponse;
+import com.taskboard.model.dto.response.BoardAnalyticsResponse;
+import com.taskboard.model.dto.response.CardAnalyticsResponse;
+import com.taskboard.model.dto.response.MetricsResetResponse;
+import com.taskboard.service.AnalyticsService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
-import java.util.Arrays;
-import java.util.LinkedHashMap;
-import java.util.Map;
-import java.util.stream.Collectors;
-
-
 /**
  * REST controller for analytics and metrics.
- * Exposes collected metrics from the AnalyticsConsumer.
+ *
+ * <p>A thin delegate over {@link AnalyticsService}. It previously injected
+ * {@code AnalyticsConsumer} — a {@code @RabbitListener} — and used it as a query service, and did
+ * its own averaging and per-priority aggregation inline.
+ *
+ * <p>Note that the read endpoints carry no authorization beyond being authenticated; only
+ * {@link #resetMetrics()} is restricted. Whether the figures should be elevated-only is a product
+ * decision, not a refactor.
  */
 @Slf4j
 @RestController
@@ -25,65 +29,38 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class AnalyticsController {
 
-    private final AnalyticsConsumer analyticsConsumer;
-    private final ListService listService;
+    private final AnalyticsService analyticsService;
 
     /**
      * Get all analytics metrics.
      */
     @GetMapping
-    public ResponseEntity<Map<String, Object>> getAllMetrics() {
-        log.debug("Fetching all analytics metrics");
-
-        return ResponseEntity.ok(Map.of(
-                "metrics", analyticsConsumer.getAllMetrics(),
-                "timestamp", System.currentTimeMillis()));
+    public ResponseEntity<AnalyticsMetricsResponse> getAllMetrics() {
+        return ResponseEntity.ok(analyticsService.getAllMetrics());
     }
 
     /**
      * Get overview metrics (summary statistics).
      */
     @GetMapping("/overview")
-    public ResponseEntity<Map<String, Object>> getOverview() {
-        log.debug("Fetching analytics overview");
-
-        long totalCards = analyticsConsumer.getMetric("cards_created_total");
-        long totalMoves = analyticsConsumer.getMetric("cards_moved_total");
-        double avgMovesPerCard = totalCards > 0 ? (double) totalMoves / totalCards : 0;
-
-        return ResponseEntity.ok(Map.of(
-                "totalCardsCreated", totalCards,
-                "totalCardsMoved", totalMoves,
-                "totalBoardsCreated", analyticsConsumer.getMetric("boards_created_total"),
-                "totalListsCreated", listService.countAllLists(),
-                "avgMovesPerCard", Math.round(avgMovesPerCard * 100.0) / 100.0,
-                "timestamp", System.currentTimeMillis()));
+    public ResponseEntity<AnalyticsOverviewResponse> getOverview() {
+        return ResponseEntity.ok(analyticsService.getOverview());
     }
 
     /**
      * Get card-specific metrics.
      */
     @GetMapping("/cards")
-    public ResponseEntity<Map<String, Object>> getCardMetrics() {
-        log.debug("Fetching card analytics");
-
-        return ResponseEntity.ok(Map.of(
-                "totalCreated", analyticsConsumer.getMetric("cards_created_total"),
-                "totalMoved", analyticsConsumer.getMetric("cards_moved_total"),
-                "priorityDistribution", priorityDistribution(),
-                "timestamp", System.currentTimeMillis()));
+    public ResponseEntity<CardAnalyticsResponse> getCardMetrics() {
+        return ResponseEntity.ok(analyticsService.getCardMetrics());
     }
 
     /**
      * Get board-specific metrics.
      */
     @GetMapping("/boards")
-    public ResponseEntity<Map<String, Object>> getBoardMetrics() {
-        log.debug("Fetching board analytics");
-
-        return ResponseEntity.ok(Map.of(
-                "totalCreated", analyticsConsumer.getMetric("boards_created_total"),
-                "timestamp", System.currentTimeMillis()));
+    public ResponseEntity<BoardAnalyticsResponse> getBoardMetrics() {
+        return ResponseEntity.ok(analyticsService.getBoardMetrics());
     }
 
     /**
@@ -94,27 +71,7 @@ public class AnalyticsController {
      */
     @DeleteMapping("/reset")
     @PreAuthorize("hasRole('ADMIN')")
-    public ResponseEntity<Map<String, Object>> resetMetrics() {
-        log.warn("Resetting all analytics metrics");
-
-        long removed = analyticsConsumer.resetMetrics();
-
-        return ResponseEntity.ok(Map.of(
-                "message", "All metrics have been reset",
-                "removed", removed,
-                "timestamp", System.currentTimeMillis()));
-    }
-
-    /**
-     * Counts per priority, derived from the enum so a new priority is included automatically.
-     */
-    private Map<String, Long> priorityDistribution() {
-        return Arrays.stream(Priority.values())
-                .collect(Collectors.toMap(
-                        priority -> priority.name().toLowerCase(),
-                        priority -> analyticsConsumer.getMetric(
-                                "cards_created_priority_" + priority.name().toLowerCase()),
-                        (a, b) -> a,
-                        LinkedHashMap::new));
+    public ResponseEntity<MetricsResetResponse> resetMetrics() {
+        return ResponseEntity.ok(analyticsService.resetMetrics());
     }
 }

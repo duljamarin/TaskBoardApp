@@ -5,36 +5,44 @@ import com.taskboard.model.event.CardCreatedEvent;
 import com.taskboard.model.event.CardMovedEvent;
 import com.taskboard.model.event.CommentAddedEvent;
 import com.taskboard.model.event.DomainEvent;
+import com.taskboard.service.AnalyticsMetricStore;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.amqp.core.Message;
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
 import org.springframework.amqp.support.converter.MessageConverter;
-import org.springframework.data.redis.core.Cursor;
-import org.springframework.data.redis.core.ScanOptions;
-import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Component;
 
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
-
+/**
+ * Keeps the analytics counters up to date from the message queue.
+ *
+ * <p>Writes only. Reading the counters back is {@code AnalyticsService}'s job — this class used to
+ * do both, which left a REST controller depending on a {@code @RabbitListener}.
+ */
 @Slf4j
 @Component
 @RequiredArgsConstructor
 public class AnalyticsConsumer {
 
-    private static final String METRIC_KEY_PREFIX = "analytics:";
+    /** Identifies this consumer's deduplication claims. Changing it replays every event once. */
+    private static final String CONSUMER_NAME = "analytics";
 
     private final MessageConverter messageConverter;
-    private final StringRedisTemplate redisTemplate;
+    private final AnalyticsMetricStore metricStore;
+    private final ConsumedEventGuard consumedEventGuard;
 
     @RabbitListener(queues = "${taskboard.rabbitmq.queue.analytics:taskboard.analytics}")
     public void handleEvent(Message message) {
         Object payload = messageConverter.fromMessage(message);
         if (!(payload instanceof DomainEvent event)) {
-            log.warn("Unrecognized payload in analytics queue: {}", payload.getClass().getName());
+            log.warn("Unrecognized payload in analytics queue: {}",
+                    payload == null ? "null" : payload.getClass().getName());
+            return;
+        }
+
+        // The counters are INCR-based and so not idempotent: without this, a redelivery of the
+        // same event counts twice.
+        if (!consumedEventGuard.claim(CONSUMER_NAME, message.getMessageProperties().getMessageId())) {
             return;
         }
 
@@ -80,79 +88,10 @@ public class AnalyticsConsumer {
     }
 
     private void incrementMetric(String metricName) {
-        redisTemplate.opsForValue().increment(METRIC_KEY_PREFIX + metricName);
+        metricStore.increment(metricName);
     }
 
-    public long getMetric(String metricName) {
-        return parseCounter(redisTemplate.opsForValue().get(METRIC_KEY_PREFIX + metricName));
-    }
-
-    public Map<String, Long> getAllMetrics() {
-        List<String> keys = metricKeys();
-        if (keys.isEmpty()) {
-            return Map.of();
-        }
-
-        Map<String, Long> metrics = new LinkedHashMap<>();
-        try {
-            // One MGET rather than a GET per key: a few hundred metrics otherwise cost a few
-            // hundred round trips.
-            List<String> values = redisTemplate.opsForValue().multiGet(keys);
-            for (int i = 0; i < keys.size(); i++) {
-                String value = values == null ? null : values.get(i);
-                metrics.put(keys.get(i).substring(METRIC_KEY_PREFIX.length()),
-                        parseCounter(value));
-            }
-        } catch (Exception e) {
-            log.error("Error reading Redis analytics metrics: {}", e.getMessage());
-        }
-        return metrics;
-    }
-
-    /**
-     * Delete every analytics counter.
-     *
-     * @return how many keys were removed
-     */
-    public long resetMetrics() {
-        List<String> keys = metricKeys();
-        if (keys.isEmpty()) {
-            return 0;
-        }
-        // UNLINK, not DEL: reclaiming the keys happens on a background thread.
-        Long removed = redisTemplate.unlink(keys);
-        return removed == null ? 0 : removed;
-    }
-
-    /**
-     * Every analytics key, collected with SCAN. {@code KEYS} would block Redis for the whole
-     * sweep, which stalls every other client on a single-threaded server.
-     */
-    private List<String> metricKeys() {
-        ScanOptions options = ScanOptions.scanOptions()
-                .match(METRIC_KEY_PREFIX + "*")
-                .count(100)
-                .build();
-        List<String> keys = new ArrayList<>();
-        try (Cursor<String> cursor = redisTemplate.scan(options)) {
-            while (cursor.hasNext()) {
-                keys.add(cursor.next());
-            }
-        } catch (Exception e) {
-            log.error("Error scanning Redis analytics metrics: {}", e.getMessage());
-        }
-        return keys;
-    }
-
-    private static long parseCounter(String value) {
-        if (value == null) {
-            return 0;
-        }
-        try {
-            return Long.parseLong(value);
-        } catch (NumberFormatException ex) {
-            log.warn("Ignoring non-numeric analytics counter value: {}", value);
-            return 0;
-        }
+    private long getMetric(String metricName) {
+        return metricStore.get(metricName);
     }
 }

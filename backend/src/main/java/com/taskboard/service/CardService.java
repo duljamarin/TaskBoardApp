@@ -15,6 +15,7 @@ import com.taskboard.service.event.CardUpdatedAppEvent;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.cache.annotation.CacheEvict;
+import org.springframework.cache.annotation.Caching;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -57,7 +58,10 @@ public class CardService {
         return CardDTO.from(card);
     }
 
-    @CacheEvict(value = "boards", allEntries = true)
+    @Caching(evict = {
+            @CacheEvict(value = "boards", key = "#result.boardId()"),
+            @CacheEvict(value = "boardSummaries", allEntries = true)
+    })
     @Transactional
     public CardDTO createCard(CreateCardRequest request, Long userId) {
         log.info("Creating new card: {} in list: {} by user: {}", request.title(), request.listId(), userId);
@@ -129,7 +133,10 @@ public class CardService {
      * <p>Every field is applied as supplied — a null assignee unassigns the card — so the result
      * depends only on the request, not on what the card happened to hold before.
      */
-    @CacheEvict(value = "boards", allEntries = true)
+    @Caching(evict = {
+            @CacheEvict(value = "boards", key = "#result.boardId()"),
+            @CacheEvict(value = "boardSummaries", allEntries = true)
+    })
     @Transactional
     public CardDTO updateCard(Long id, UpdateCardRequest request, Long actingUserId) {
         log.info("Updating card with id: {}", id);
@@ -154,7 +161,7 @@ public class CardService {
 
         activityLogService.record(ActivityRecord.builder()
                 .board(card.getBoard())
-                .user(actor(actingUserId))
+                .userId(actingUserId)
                 .type(ActivityType.CARD_UPDATED)
                 .description(String.format("Card '%s' was updated", card.getTitle()))
                 .detail("card_title", card.getTitle())
@@ -178,9 +185,21 @@ public class CardService {
         return cardDTO;
     }
 
-    @CacheEvict(value = "boards", allEntries = true)
+    /**
+     * Delete a card and close the gap its position left.
+     *
+     * @return the id of the board the card belonged to, so the cache key can be derived from the
+     *         result — the same device {@code CommentService.deleteComment} uses. Callers are free
+     *         to ignore it.
+     */
+    @Caching(evict = {
+            @CacheEvict(value = "boards", key = "#result"),
+            @CacheEvict(value = "boardSummaries", allEntries = true),
+            // The thread of a deleted card would otherwise sit in Redis until its own TTL ran out.
+            @CacheEvict(value = "comments", key = "#id")
+    })
     @Transactional
-    public void deleteCard(Long id, Long actingUserId) {
+    public Long deleteCard(Long id, Long actingUserId) {
         log.info("Deleting card with id: {}", id);
 
         Card card = cardRepository.findByIdWithDetails(id)
@@ -204,7 +223,7 @@ public class CardService {
 
         activityLogService.record(ActivityRecord.builder()
                 .board(board)
-                .user(actor(actingUserId))
+                .userId(actingUserId)
                 .type(ActivityType.CARD_DELETED)
                 .description(String.format("Card '%s' was deleted", cardTitle))
                 .detail("card_title", cardTitle)
@@ -215,6 +234,8 @@ public class CardService {
                 .cardId(id)
                 .listId(listId)
                 .build());
+
+        return boardId;
     }
 
     /**
@@ -229,13 +250,6 @@ public class CardService {
         }
         return userRepository.findById(assignedToId)
                 .orElseThrow(() -> new ResourceNotFoundException("User", "id", assignedToId));
-    }
-
-    /**
-     * The user an activity entry is attributed to, as a reference so logging costs no select.
-     */
-    private User actor(Long userId) {
-        return userId == null ? null : userRepository.getReferenceById(userId);
     }
 
     private static LocalDateTime atStartOfDay(LocalDate date) {
@@ -256,7 +270,7 @@ public class CardService {
     private void logCardCreated(Card card, User creator) {
         activityLogService.record(ActivityRecord.builder()
                 .board(card.getBoard())
-                .user(creator)
+                .userId(creator.getId())
                 .type(ActivityType.CARD_CREATED)
                 .description(String.format("Card '%s' was created in '%s' by %s",
                         card.getTitle(), card.getList().getName(), creator.getUsername()))
