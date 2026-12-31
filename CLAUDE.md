@@ -164,4 +164,10 @@ refresh, and redirects to `/login` when refresh fails. WebSocket subscriptions a
   bleeding-edge (Spring Boot 4, Java 25) and plausible-looking signatures are frequently wrong.
 - Don't finish with failing tests, and don't make lint pass by weakening rules or disabling checks.
 - `backend/src/main/resources/openapi.yaml` describes the REST contract; keep it in step with the
-  controllers when endpoints or response shapes change.
+  controllers when endpoints or response shapes change. It is written by hand on purpose — it
+  records what no generator can infer (which endpoints reach 409/503, why an unknown board gives
+  403 but an unknown list gives 404, that a card position is clamped rather than rejected).
+  `contract/OpenApiContractTest` guards it: springdoc is on the **test** classpath only, builds a
+  document from the live controllers, and diffs the operation set and per-operation parameters
+  against the committed file. Status codes and prose are out of scope there, since that is the
+  curated part. Add an endpoint without documenting it and that test fails.

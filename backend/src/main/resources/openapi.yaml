@@ -440,6 +440,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/UserDTO'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -612,6 +614,10 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
         '500':
           $ref: '#/components/responses/InternalServerError'
 
@@ -654,9 +660,16 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
+          description: >-
+            Also returned for a board that does not exist. `AuthorizationService.checkBoard`
+            returns false rather than throwing, so a non-member and an unknown id are
+            indistinguishable here. (404 is NOT reachable: `ActivityLogService.getRecentActivity`
+            performs no existence check, so an admin — who bypasses the membership check — gets
+            `200 []` for an unknown board.)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '500':
           $ref: '#/components/responses/InternalServerError'
 
@@ -684,9 +697,15 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
+          description: >-
+            Also returned for a board that does not exist, for the same reason as
+            `GET /api/v1/boards/{id}/activity`. (404 is NOT reachable:
+            `BoardMemberService.getMembers` performs no existence check, so an admin gets
+            `200 []` for an unknown board.)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '500':
           $ref: '#/components/responses/InternalServerError'
 
@@ -796,6 +815,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
         '500':
           $ref: '#/components/responses/InternalServerError'
 
@@ -913,6 +934,10 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
         '500':
           $ref: '#/components/responses/InternalServerError'
 
@@ -948,6 +973,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
         '500':
           $ref: '#/components/responses/InternalServerError'
 
@@ -1066,6 +1093,10 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
         '500':
           $ref: '#/components/responses/InternalServerError'
 
@@ -1235,6 +1266,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
         '500':
           $ref: '#/components/responses/InternalServerError'
 
@@ -1296,6 +1329,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
         '500':
           description: |
             A genuine fault, or a duplicate label name on the board (unmapped
@@ -1339,6 +1374,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
         '500':
           description: A genuine fault, or a duplicate label name (unmapped `IllegalArgumentException`).
           content:
@@ -1423,6 +1460,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
         '500':
           description: >-
             A genuine fault, or "Label and card must belong to the same board" (unmapped
@@ -1447,6 +1486,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
         '500':
           $ref: '#/components/responses/InternalServerError'
 
@@ -1765,16 +1806,30 @@ components:
         type: integer
         format: int64
 
+  # Every entry below carries its own `example`. Without it Swagger UI composes one example
+  # from `ErrorResponse`'s property-level `examples`, which are 404-flavoured, and then shows
+  # that same 404 body under 401, 403, 409, 500 and 503.
   responses:
     ValidationFailed:
       description: >-
         Bean validation rejected the body. `message` is "Validation failed" and `validationErrors`
         maps field name to message. A malformed or unparseable body instead yields
-        "Malformed request body" with no `validationErrors`.
+        "Malformed request body" with no `validationErrors`. NOTE: when the violation comes from
+        method-level validation on a query parameter (`ConstraintViolationException`) the key is
+        the full property path, e.g. `getNotifications.size`, not the bare parameter name —
+        `GlobalExceptionHandler` uses `violation.getPropertyPath().toString()`.
       content:
         application/json:
           schema:
             $ref: '#/components/schemas/ValidationErrorResponse'
+          example:
+            timestamp: '2026-12-31T10:15:30.123456'
+            status: 400
+            error: 'Bad Request'
+            message: 'Validation failed'
+            path: '/api/v1/boards'
+            validationErrors:
+              name: 'Board name is required'
     BadRequest:
       description: >-
         A path variable or query parameter could not be converted (for example a non-numeric id),
@@ -1783,38 +1838,83 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/ErrorResponse'
+          example:
+            timestamp: '2026-12-31T10:15:30.123456'
+            status: 400
+            error: 'Bad Request'
+            message: "Invalid value for 'id'"
+            path: '/api/v1/boards/abc'
+            validationErrors: null
     Unauthorized:
       description: >-
         No token, or an invalid or expired one. Written by `SecurityConfig`'s
         `AuthenticationEntryPoint` ("Authentication required. Provide a valid access token.").
+        A deactivated account also lands here rather than on 403: `JwtAuthenticationFilter`
+        returns without populating the security context, so the request stays anonymous.
       content:
         application/json:
           schema:
             $ref: '#/components/schemas/ErrorResponse'
+          example:
+            timestamp: '2026-12-31T10:15:30.123456'
+            status: 401
+            error: 'Unauthorized'
+            message: 'Authentication required. Provide a valid access token.'
+            path: '/api/v1/boards'
+            validationErrors: null
     Forbidden:
       description: >-
-        Authenticated but not permitted — a failed `@PreAuthorize`, a missing role, or a
-        deactivated account. Message is "Access denied. You do not have permission to access this
-        resource."
+        Authenticated but not permitted — a failed `@PreAuthorize` or a missing role. Message is
+        "Access denied. You do not have permission to access this resource." NOTE: a board the
+        caller cannot see returns this, not 404, because `AuthorizationService.checkBoard`
+        returns false rather than throwing. The 403 "This account has been deactivated"
+        (`DisabledException`) is reachable only on `/api/v1/auth/login` and `/api/v1/auth/refresh`,
+        which document it inline.
       content:
         application/json:
           schema:
             $ref: '#/components/schemas/ErrorResponse'
+          example:
+            timestamp: '2026-12-31T10:15:30.123456'
+            status: 403
+            error: 'Forbidden'
+            message: 'Access denied. You do not have permission to access this resource.'
+            path: '/api/v1/boards/42'
+            validationErrors: null
     NotFound:
       description: >-
         No such resource (`ResourceNotFoundException`), a row that disappeared
         (`EntityNotFoundException` → "The requested resource was not found"), or an unmapped URL
-        (`NoResourceFoundException` → "No such endpoint").
+        (`NoResourceFoundException` → "No such endpoint"). NOTE: on list-keyed paths
+        `canAccessList`/`canModifyList` throw before the membership check, so an unknown list id
+        yields 404 for any caller; board-keyed paths yield 403 instead.
       content:
         application/json:
           schema:
             $ref: '#/components/schemas/ErrorResponse'
+          example:
+            timestamp: '2026-12-31T10:15:30.123456'
+            status: 404
+            error: 'Not Found'
+            message: "Board not found with id: '42'"
+            path: '/api/v1/boards/42'
+            validationErrors: null
     MethodNotAllowed:
-      description: The HTTP method is not supported on this path.
+      description: >-
+        The HTTP method is not supported on this path. `message` is the framework string from
+        `HttpRequestMethodNotSupportedException.getMessage()`, not a project-authored one.
+        Reachable on every path, so it is not listed per operation.
       content:
         application/json:
           schema:
             $ref: '#/components/schemas/ErrorResponse'
+          example:
+            timestamp: '2026-12-31T10:15:30.123456'
+            status: 405
+            error: 'Method Not Allowed'
+            message: "Request method 'PATCH' is not supported"
+            path: '/api/v1/boards/42'
+            validationErrors: null
     Conflict:
       description: >-
         A domain conflict (`ConflictException`), a unique or foreign-key constraint
@@ -1824,11 +1924,19 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/ErrorResponse'
+          example:
+            timestamp: '2026-12-31T10:15:30.123456'
+            status: 409
+            error: 'Conflict'
+            message: 'This item was changed by someone else. Reload and try again.'
+            path: '/api/v1/cards/42'
+            validationErrors: null
     RateLimited:
       description: >-
         Per-IP rate limit exceeded on `/api/v1/auth/**`. NOTE: this body is written directly by
         `RateLimitingFilter` and does NOT use the `ErrorResponse` schema — it has only an `error`
-        field, with no `timestamp`, `status`, `message` or `path`.
+        field, with no `timestamp`, `status`, `message` or `path`. The limiter fails open: if
+        Redis is unreachable the check is skipped, so 429 is best-effort.
       headers:
         Retry-After:
           description: Seconds until the bucket refills (at least 1).
@@ -1840,6 +1948,8 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/RateLimitErrorResponse'
+          example:
+            error: 'Too many requests. Please try again later.'
     ServiceUnavailable:
       description: >-
         A row lock could not be acquired in time (`PessimisticLockingFailureException` →
@@ -1848,6 +1958,13 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/ErrorResponse'
+          example:
+            timestamp: '2026-12-31T10:15:30.123456'
+            status: 503
+            error: 'Service Unavailable'
+            message: 'The item is busy. Please try again.'
+            path: '/api/v1/lists'
+            validationErrors: null
     InternalServerError:
       description: >-
         An unmapped exception. Body carries the generic "An unexpected error occurred. Please try
@@ -1856,6 +1973,13 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/ErrorResponse'
+          example:
+            timestamp: '2026-12-31T10:15:30.123456'
+            status: 500
+            error: 'Internal Server Error'
+            message: 'An unexpected error occurred. Please try again later.'
+            path: '/api/v1/boards'
+            validationErrors: null
 
   schemas:
 
@@ -1881,7 +2005,10 @@ components:
           examples: ['Not Found']
         message:
           type: [string, 'null']
-          examples: ['Board not found with id: 42']
+          description: >-
+            `ResourceNotFoundException`'s three-argument constructor single-quotes the value:
+            `String.format("%s not found with %s: '%s'", ...)`.
+          examples: ["Board not found with id: '42'"]
         path:
           type: string
           examples: ['/api/v1/boards/42']
@@ -2187,7 +2314,9 @@ components:
             On create, an omitted or null colour is defaulted to `#3498db` by `createLabel`.
             On update, null means "not supplied" and the stored colour is kept — the record
             deliberately does not default it, so a rename cannot repaint the label.
-            No format validation — any string is accepted.
+            No bean validation at all (no `@Pattern`, no `@Size`), so any *format* is accepted —
+            but the column is `VARCHAR(20) NOT NULL`, so anything longer than 20 characters
+            passes validation and then fails at insert. Treat 20 as the real limit.
 
     # ── Responses ─────────────────────────────────────────────────────────
 
@@ -2404,7 +2533,7 @@ components:
 
     CardDTO:
       type: object
-      required: [id, title, listId, labels]
+      required: [id, title, boardId, listId, position, labels]
       properties:
         id:
           type: integer
@@ -2414,17 +2543,21 @@ components:
         description:
           type: [string, 'null']
         boardId:
-          type: [integer, 'null']
+          type: integer
           format: int64
-          description: Null when the card has no board association loaded.
+          description: >-
+            Always present. `Card.list` is `nullable = false` and `Card.getBoard()` derives the
+            board through it, so a persisted card always resolves one — and `CardDTO.from`
+            dereferences `card.getList().getId()` unguarded on the next line anyway.
         listId:
           type: integer
           format: int64
         listName:
           type: string
         position:
-          type: [integer, 'null']
+          type: integer
           format: int32
+          description: '`Card.position` is `nullable = false` with a builder default of 0.'
         assignedToId:
           type: [integer, 'null']
           format: int64
@@ -2454,7 +2587,7 @@ components:
 
     LabelDTO:
       type: object
-      required: [id, name, boardId]
+      required: [id, name, color, boardId]
       properties:
         id:
           type: integer
@@ -2462,7 +2595,11 @@ components:
         name:
           type: string
         color:
-          type: [string, 'null']
+          type: string
+          maxLength: 20
+          description: >-
+            Never null in a response: `NOT NULL` in both `Label` and `V7__add_labels.sql`,
+            `createLabel` always supplies a value and `updateLabel` only overwrites a non-null one.
         boardId:
           type: integer
           format: int64

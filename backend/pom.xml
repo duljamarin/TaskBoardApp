@@ -23,6 +23,15 @@
         <bucket4j.version>8.14.0</bucket4j.version>
 
         <!--
+          springdoc 3.0.x is the Spring Boot 4.0 line (3.0.3 builds against 4.0.5); 2.x targets
+          Boot 3 and 3.1+/3.2+ move to Boot 4.1/4.2. Test scope only: it is here to generate the
+          spec from the live controllers so OpenApiContractTest can diff it against the
+          hand-maintained openapi.yaml. It is deliberately NOT a runtime dependency — nothing
+          should serve /v3/api-docs in production.
+        -->
+        <springdoc.version>3.0.3</springdoc.version>
+
+        <!--
           Overrides the Spring Boot BOM, which still pins 5.27.1. That release is affected by a
           run of advisories up to GHSA-cqgh-8p3p-mx4m; 5.37.1 is the current release and clears
           all of them. Remove this once the managed version catches up.
@@ -169,6 +178,13 @@
         <dependency>
             <groupId>org.testcontainers</groupId>
             <artifactId>testcontainers-junit-jupiter</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <!-- Generates the OpenAPI document from the controllers; see OpenApiContractTest. -->
+        <dependency>
+            <groupId>org.springdoc</groupId>
+            <artifactId>springdoc-openapi-starter-webmvc-api</artifactId>
+            <version>${springdoc.version}</version>
             <scope>test</scope>
         </dependency>
     </dependencies>
