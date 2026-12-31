@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuthStore } from '../../store/authStore';
 import { authApi } from '../../api';
+import { errorMessage } from '../../api/errors';
 import { Button } from '../common/Button';
 import { Input } from '../common/Input';
 
@@ -47,8 +48,8 @@ export const Register: React.FC = () => {
       });
       login(response);
       navigate('/boards');
-    } catch (err: any) {
-      const message: string = err.response?.data?.message ?? '';
+    } catch (err) {
+      const message: string = errorMessage(err, '');
       if (message.toLowerCase().includes('username already exists') ||
           message.toLowerCase().includes('email already exists')) {
         setConflictError(true);

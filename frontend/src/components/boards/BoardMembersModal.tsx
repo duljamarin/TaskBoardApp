@@ -1,6 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { BoardMember, UserSummary } from '../../types';
 import { boardApi, userApi } from '../../api';
+import { errorMessage } from '../../api/errors';
 import { Modal } from '../common/Modal';
 import { Button } from '../common/Button';
 import { useAuthStore } from '../../store/authStore';
@@ -34,30 +35,30 @@ export const BoardMembersModal: React.FC<BoardMembersModalProps> = ({
 
   const isOwner = currentUserId === ownerId;
 
-  useEffect(() => {
-    if (isOpen) {
-      fetchMembers();
-      fetchUsers();
-    }
-  }, [isOpen, boardId]);
-
-  const fetchMembers = async () => {
+  const fetchMembers = useCallback(async () => {
     try {
       const data = await boardApi.getMembers(boardId);
       setMembers(data);
     } catch {
       setError('Failed to load members');
     }
-  };
+  }, [boardId]);
 
-  const fetchUsers = async () => {
+  const fetchUsers = useCallback(async () => {
     try {
       const data = await userApi.listUsers();
       setAllUsers(data);
     } catch {
       // Non-critical — search just won't work
     }
-  };
+  }, []);
+
+  useEffect(() => {
+    if (isOpen) {
+      fetchMembers();
+      fetchUsers();
+    }
+  }, [isOpen, fetchMembers, fetchUsers]);
 
   const handleAddMember = async (userId: number) => {
     setLoading(true);
@@ -74,8 +75,8 @@ export const BoardMembersModal: React.FC<BoardMembersModalProps> = ({
         return [...prev, member];
       });
       setSearchQuery('');
-    } catch (err: any) {
-      setError(err?.response?.data?.message || err?.message || 'Failed to add member');
+    } catch (err) {
+      setError(errorMessage(err, 'Failed to add member'));
     } finally {
       setLoading(false);
     }
@@ -88,8 +89,8 @@ export const BoardMembersModal: React.FC<BoardMembersModalProps> = ({
     try {
       await boardApi.removeMember(boardId, userId);
       setMembers((prev) => prev.filter((m) => m.userId !== userId));
-    } catch (err: any) {
-      setError(err?.response?.data?.message || err?.message || 'Failed to remove member');
+    } catch (err) {
+      setError(errorMessage(err, 'Failed to remove member'));
     } finally {
       setLoading(false);
     }
@@ -101,8 +102,8 @@ export const BoardMembersModal: React.FC<BoardMembersModalProps> = ({
     try {
       const updated = await boardApi.addMember(boardId, userId, newRole);
       setMembers((prev) => prev.map((m) => (m.userId === updated.userId ? updated : m)));
-    } catch (err: any) {
-      setError(err?.response?.data?.message || err?.message || 'Failed to update role');
+    } catch (err) {
+      setError(errorMessage(err, 'Failed to update role'));
     } finally {
       setLoading(false);
     }

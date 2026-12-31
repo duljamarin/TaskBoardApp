@@ -65,7 +65,7 @@ public class LabelService {
 
         Label label = Label.builder()
                 .name(request.name())
-                .color(request.color() != null ? request.color() : "#3498db")
+                .color(request.color() != null ? request.color() : CreateLabelRequest.DEFAULT_COLOR)
                 .board(board)
                 .build();
 
@@ -95,6 +95,8 @@ public class LabelService {
         }
 
         label.setName(request.name());
+        // Null means the client did not supply a colour, so the stored one is kept. This relies on
+        // CreateLabelRequest not defaulting it — see the note on CreateLabelRequest.DEFAULT_COLOR.
         if (request.color() != null) {
             label.setColor(request.color());
         }

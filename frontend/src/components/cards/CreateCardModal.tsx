@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useBoardStore } from '@/store';
 import { Priority, UserSummary } from '@/types';
 import { userApi } from '@/api';
+import { errorMessage } from '@/api/errors';
 import { Modal } from '@/components';
 import { Input } from '@/components';
 import { Button } from '@/components';
@@ -49,8 +50,8 @@ export const CreateCardModal: React.FC<CreateCardModalProps> = ({ isOpen, onClos
       });
       resetForm();
       onClose();
-    } catch (err: any) {
-      setError(err.message || 'Failed to create card');
+    } catch (err) {
+      setError(errorMessage(err, 'Failed to create card'));
     }
   };
 

@@ -10,7 +10,10 @@
       "Bash(grep -E \"^\\\\[INFO\\\\] [+\\\\\\\\\\\\\\\\|]|BUILD|flyway\")",
       "Bash(npx tsc *)",
       "Bash(docker compose *)",
-      "Bash(npm run *)"
+      "Bash(npm run *)",
+      "Bash(ls -a /c/Users/User/.claude/ 2>&1 | head -40; echo \"=== user settings ===\"; cat /c/Users/User/.claude/settings.json 2>&1 | head -80)",
+      "Bash(node --input-type=module -e ' *)",
+      "Bash(node -e ' *)"
     ]
   }
 }

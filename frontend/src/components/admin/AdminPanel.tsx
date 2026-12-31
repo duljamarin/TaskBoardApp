@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { adminApi } from '../../api';
+import { errorMessage } from '../../api/errors';
 import { UserDTO } from '../../types';
 import { Button } from '../common/Button';
 import { useAuthStore } from '../../store/authStore';
@@ -26,8 +27,8 @@ export const AdminPanel: React.FC = () => {
       setLoading(true);
       const data = await adminApi.getAllUsers();
       setUsers(data);
-    } catch (err: any) {
-      setError(err.response?.data?.message || 'Failed to load users');
+    } catch (err) {
+      setError(errorMessage(err, 'Failed to load users'));
     } finally {
       setLoading(false);
     }
@@ -38,8 +39,8 @@ export const AdminPanel: React.FC = () => {
       setActionLoading(userId);
       const updated = await adminApi.assignRole(userId, { roleName });
       setUsers((prev) => prev.map((u) => (u.id === userId ? updated : u)));
-    } catch (err: any) {
-      alert(err.response?.data?.message || 'Failed to assign role');
+    } catch (err) {
+      alert(errorMessage(err, 'Failed to assign role'));
     } finally {
       setActionLoading(null);
     }
@@ -50,8 +51,8 @@ export const AdminPanel: React.FC = () => {
       setActionLoading(userId);
       const updated = await adminApi.removeRole(userId, roleName);
       setUsers((prev) => prev.map((u) => (u.id === userId ? updated : u)));
-    } catch (err: any) {
-      alert(err.response?.data?.message || 'Failed to remove role');
+    } catch (err) {
+      alert(errorMessage(err, 'Failed to remove role'));
     } finally {
       setActionLoading(null);
     }
@@ -62,8 +63,8 @@ export const AdminPanel: React.FC = () => {
       setActionLoading(userId);
       const updated = await adminApi.toggleUserStatus(userId);
       setUsers((prev) => prev.map((u) => (u.id === userId ? updated : u)));
-    } catch (err: any) {
-      alert(err.response?.data?.message || 'Failed to toggle status');
+    } catch (err) {
+      alert(errorMessage(err, 'Failed to toggle status'));
     } finally {
       setActionLoading(null);
     }

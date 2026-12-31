@@ -6,6 +6,7 @@ import org.springframework.amqp.core.MessageProperties;
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
 import org.springframework.stereotype.Component;
 
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 
@@ -25,14 +26,22 @@ public class DeadLetterConsumer {
         MessageProperties properties = message.getMessageProperties();
 
         log.error("Dead-lettered message: eventId={} type={} originalExchange={} originalRoutingKey={} "
-                        + "deathCount={} reason={} body={}",
+                        + "deathCount={} reason={}",
                 properties.getMessageId(),
                 properties.getHeader("__TypeId__"),
                 originalHeader(properties, "exchange"),
                 originalRoutingKey(properties),
                 originalHeader(properties, "count"),
-                originalHeader(properties, "reason"),
-                new String(message.getBody()));
+                originalHeader(properties, "reason"));
+
+        // The body carries card titles and descriptions, so it stays out of the ERROR line that
+        // ships to log aggregation; the ids above are enough to find the event. UTF-8 explicitly,
+        // because the platform default charset mangles non-ASCII titles on a default-codepage JVM.
+        if (log.isDebugEnabled()) {
+            log.debug("Dead-lettered message {} body: {}",
+                    properties.getMessageId(),
+                    new String(message.getBody(), StandardCharsets.UTF_8));
+        }
     }
 
     /**

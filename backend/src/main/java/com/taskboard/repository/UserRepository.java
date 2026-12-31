@@ -41,8 +41,14 @@ public interface UserRepository extends JpaRepository<User, Long> {
     /**
      * Active users only, for assignment pickers. Filtering in the query rather than in memory
      * avoids loading every deactivated account and its roles.
+     *
+     * <p>The columns are selected individually rather than as {@code SELECT u}: selecting the
+     * entity makes Spring Data load full {@code User} instances — and with them the EAGER
+     * {@code roles} collection, one select per user — only to wrap each in a projection proxy.
+     * Each alias has to match its {@link UserSummaryProjection} getter for the binding to resolve.
      */
-    @Query("SELECT u FROM User u WHERE u.active = true ORDER BY u.username ASC")
+    @Query("SELECT u.id AS id, u.username AS username, u.fullName AS fullName " +
+           "FROM User u WHERE u.active = true ORDER BY u.username ASC")
     List<UserSummaryProjection> findActiveSummaries();
 
     /**

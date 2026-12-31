@@ -120,6 +120,11 @@ taskboard:
     # Short: this region keeps an allEntries flush on every write, so a low TTL bounds how long a
     # stale per-user board list can survive between flushes.
     board-summaries-ttl: 2
+  analytics:
+    # Per-board and per-user counters expire if that entity goes quiet for this long, refreshed on
+    # each increment. Aggregate totals are never expired. Without this the keyspace held one key
+    # per board and per user that had ever existed, and every dashboard read SCANned all of them.
+    entity-metric-ttl: P30D
   cors:
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:3000,http://localhost:3001,http://localhost:5173}
   websocket:
@@ -128,7 +133,11 @@ taskboard:
     capacity: 20
     window: 1m
   outbox:
-    batch-size: 100
+    # Every row in a batch stays locked FOR UPDATE until the sweep commits, and each publish waits
+    # on a broker confirm, so the batch size bounds how much a slow broker can hold at once.
+    batch-size: 20
+    # A sweep stops after this long and leaves the rest of its batch for the next one.
+    batch-budget: PT2S
     retention-hours: 24
     poll-interval: PT1S
     cleanup-interval: PT1H

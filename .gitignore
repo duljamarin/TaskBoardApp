@@ -92,6 +92,11 @@ junit/
 # ===== Docker (if using local overrides) =====
 docker-compose.override.yml
 
+# ===== Claude Code =====
+# Hooks and skills are shared; per-machine state and local overrides are not.
+.claude/.last-verified.json
+.claude/settings.local.json
+
 # ===== Misc =====
 .cache/
 .temp/

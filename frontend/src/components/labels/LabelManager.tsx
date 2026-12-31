@@ -1,6 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Label } from '../../types';
 import { labelApi } from '../../api';
+import { errorMessage } from '../../api/errors';
 import { Modal } from '@/components';
 import { Input } from '@/components';
 import { Button } from '@/components';
@@ -34,20 +35,20 @@ export const LabelManager: React.FC<LabelManagerProps> = ({ isOpen, onClose, boa
   const [editName, setEditName] = useState('');
   const [editColor, setEditColor] = useState('');
 
-  useEffect(() => {
-    if (isOpen) {
-      fetchLabels();
-    }
-  }, [isOpen, boardId]);
-
-  const fetchLabels = async () => {
+  const fetchLabels = useCallback(async () => {
     try {
       const data = await labelApi.getByBoardId(boardId);
       setLabels(data);
     } catch {
       setError('Failed to load labels');
     }
-  };
+  }, [boardId]);
+
+  useEffect(() => {
+    if (isOpen) {
+      fetchLabels();
+    }
+  }, [isOpen, fetchLabels]);
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -59,8 +60,8 @@ export const LabelManager: React.FC<LabelManagerProps> = ({ isOpen, onClose, boa
       setLabels((prev) => [...prev, label].sort((a, b) => a.name.localeCompare(b.name)));
       setNewName('');
       setNewColor(PRESET_COLORS[0]);
-    } catch (err: any) {
-      setError(err?.response?.data?.message || err?.message || 'Failed to create label');
+    } catch (err) {
+      setError(errorMessage(err, 'Failed to create label'));
     } finally {
       setLoading(false);
     }
@@ -82,8 +83,8 @@ export const LabelManager: React.FC<LabelManagerProps> = ({ isOpen, onClose, boa
         prev.map((l) => (l.id === editingId ? updated : l)).sort((a, b) => a.name.localeCompare(b.name))
       );
       setEditingId(null);
-    } catch (err: any) {
-      setError(err?.response?.data?.message || err?.message || 'Failed to update label');
+    } catch (err) {
+      setError(errorMessage(err, 'Failed to update label'));
     } finally {
       setLoading(false);
     }
@@ -95,8 +96,8 @@ export const LabelManager: React.FC<LabelManagerProps> = ({ isOpen, onClose, boa
     try {
       await labelApi.delete(id);
       setLabels((prev) => prev.filter((l) => l.id !== id));
-    } catch (err: any) {
-      setError(err?.message || 'Failed to delete label');
+    } catch (err) {
+      setError(errorMessage(err, 'Failed to delete label'));
     } finally {
       setLoading(false);
     }

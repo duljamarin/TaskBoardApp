@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuthStore } from '../../store/authStore';
 import { authApi } from '../../api';
+import { errorMessage } from '../../api/errors';
 import { Button } from '../common/Button';
 import { Input } from '../common/Input';
 
@@ -23,8 +24,8 @@ export const Login: React.FC = () => {
       const response = await authApi.login({ username, password });
       login(response);
       navigate('/boards');
-    } catch (err: any) {
-      setError(err.response?.data?.message || 'Login failed. Please try again.');
+    } catch (err) {
+      setError(errorMessage(err, 'Login failed. Please try again.'));
     } finally {
       setLoading(false);
     }

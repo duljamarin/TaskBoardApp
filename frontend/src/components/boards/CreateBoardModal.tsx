@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useBoardStore } from '../../store/boardStore';
+import { errorMessage } from '../../api/errors';
 import { Modal } from '../common/Modal';
 import { Input } from '../common/Input';
 import { Button } from '../common/Button';
@@ -47,8 +48,8 @@ export const CreateBoardModal: React.FC<CreateBoardModalProps> = ({ isOpen, onCl
       setDescription('');
       setColor(COLORS[0]);
       onClose();
-    } catch (err: any) {
-      setError(err.message || 'Failed to create board');
+    } catch (err) {
+      setError(errorMessage(err, 'Failed to create board'));
     }
   };
 

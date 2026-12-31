@@ -1,9 +1,25 @@
-import { Client, IMessage } from '@stomp/stompjs';
+import { Client, IMessage, StompSubscription } from '@stomp/stompjs';
 import SockJS from 'sockjs-client';
+import { Card, Notification } from '../types';
+
+/**
+ * The payload the backend attaches to a board broadcast.
+ *
+ * `WebSocketController` sends a different shape per event type, so only the fields consumers
+ * actually read are named; the index signature keeps the rest reachable without re-widening the
+ * whole payload to `any`. Every named field is optional because no single event carries all of
+ * them — callers must narrow before use.
+ */
+export interface WebSocketPayload {
+  card?: Card;
+  fromListId?: number;
+  toListId?: number;
+  [key: string]: unknown;
+}
 
 export interface WebSocketMessage {
   type: string;
-  data?: any;
+  data?: WebSocketPayload;
   timestamp?: string;
   userId?: number;
   username?: string;
@@ -15,7 +31,7 @@ type MessageCallback = (message: WebSocketMessage) => void;
 class WebSocketService {
   private client: Client | null = null;
   private connected: boolean = false;
-  private subscriptions: Map<string, any> = new Map();
+  private subscriptions: Map<string, StompSubscription> = new Map();
   private messageCallbacks: Map<number, MessageCallback[]> = new Map();
   private cardCallbacks: Map<number, MessageCallback[]> = new Map();
 
@@ -185,7 +201,7 @@ class WebSocketService {
   /**
    * Send a message to the server
    */
-  sendMessage(destination: string, body: any): void {
+  sendMessage(destination: string, body: unknown): void {
     if (!this.client || !this.connected) {
       console.warn('⚠️ WebSocket not connected. Cannot send message.');
       return;
@@ -212,7 +228,7 @@ class WebSocketService {
    * Subscribe to user-specific notifications
    */
 
-  subscribeToNotifications(userId: number, callback: (notification: any) => void): void {
+  subscribeToNotifications(userId: number, callback: (notification: Notification) => void): void {
     if (!this.client || !this.connected) {
       console.warn('WebSocket not connected. Cannot subscribe to notifications.');
       return;
@@ -225,7 +241,7 @@ class WebSocketService {
 
     const subscription = this.client.subscribe(destination, (message: IMessage) => {
       try {
-        const data = JSON.parse(message.body);
+        const data = JSON.parse(message.body) as Notification;
         callback(data);
       } catch (error) {
         console.error('Failed to parse notification message:', error);

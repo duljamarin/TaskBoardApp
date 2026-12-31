@@ -49,11 +49,17 @@ export const BoardView: React.FC = () => {
     }
   }, [id, fetchBoard]);
 
+  // The subscription only needs to know *that* a board is loaded, not which revision of it, so
+  // the effect depends on the id rather than the whole `currentBoard` object. Depending on the
+  // object would tear down and re-establish the STOMP subscription on every board mutation —
+  // including the ones the subscription itself delivers.
+  const loadedBoardId = currentBoard?.id ?? null;
+
   // WebSocket subscription effect
   useEffect(() => {
     const boardId = id ? parseInt(id, 10) : null;
 
-    if (!boardId || !currentBoard || !accessToken) {
+    if (!boardId || loadedBoardId === null || !accessToken) {
       return;
     }
 
@@ -90,15 +96,23 @@ export const BoardView: React.FC = () => {
 
       switch (message.type) {
         case 'CARD_MOVED':
-        case 'CARD_MOVE_BROADCAST':
-          if (message.data?.card) {
-            const { card, fromListId, toListId } = message.data;
+        case 'CARD_MOVE_BROADCAST': {
+          // A move broadcast is only actionable with all three of the card and both list ids.
+          // Checking `card` alone left `fromListId`/`toListId` possibly absent, which the local
+          // reducer would read as `undefined` list ids and silently drop the move.
+          const moved = message.data;
+          if (
+            moved?.card &&
+            typeof moved.fromListId === 'number' &&
+            typeof moved.toListId === 'number'
+          ) {
             // Only update if it's from another user
             if (message.userId !== useAuthStore.getState().userId) {
-              moveCardLocally(card.id, fromListId, toListId, card.position);
+              moveCardLocally(moved.card.id, moved.fromListId, moved.toListId, moved.card.position);
             }
           }
           break;
+        }
 
         case 'CARD_CREATED':
         case 'CARD_UPDATED':
@@ -149,7 +163,7 @@ export const BoardView: React.FC = () => {
         websocketService.unsubscribeFromBoard(boardId);
       }
     };
-  }, [id, currentBoard?.id, accessToken, username]);
+  }, [id, loadedBoardId, accessToken, username, fetchBoard, moveCardLocally]);
 
   const handleDeleteBoard = async () => {
     if (currentBoard && window.confirm('Are you sure you want to delete this board?')) {

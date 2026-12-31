@@ -59,39 +59,48 @@ public class AnalyticsConsumer {
 
     private void handleCardMoved(CardMovedEvent event) {
         incrementMetric("cards_moved_total");
-        incrementMetric("cards_moved_board_" + event.boardId());
+        incrementEntityMetric("cards_moved_board_" + event.boardId());
         if (event.movedByUserId() != null) {
-            incrementMetric("cards_moved_by_user_" + event.movedByUserId());
+            incrementEntityMetric("cards_moved_by_user_" + event.movedByUserId());
         }
-        log.info("Analytics: Card move {} -> {} (total: {})",
-                event.fromListName(), event.toListName(), getMetric("cards_moved_total"));
+        log.info("Analytics: Card move {} -> {}", event.fromListName(), event.toListName());
     }
 
     private void handleCardCreated(CardCreatedEvent event) {
         incrementMetric("cards_created_total");
-        incrementMetric("cards_created_board_" + event.boardId());
+        incrementEntityMetric("cards_created_board_" + event.boardId());
+        // Per priority, not per entity: the set of priorities is fixed and bounded, and
+        // AnalyticsService reads these back for its distribution.
         incrementMetric("cards_created_priority_" + event.priority().name().toLowerCase());
         if (event.createdByUserId() != null) {
-            incrementMetric("cards_created_by_user_" + event.createdByUserId());
+            incrementEntityMetric("cards_created_by_user_" + event.createdByUserId());
         }
-        log.info("Analytics: Card created '{}' (total: {})",
-                event.cardTitle(), getMetric("cards_created_total"));
+        log.info("Analytics: Card created '{}'", event.cardTitle());
     }
 
     private void handleBoardCreated(BoardCreatedEvent event) {
         incrementMetric("boards_created_total");
         if (event.createdByUserId() != null) {
-            incrementMetric("boards_created_by_user_" + event.createdByUserId());
+            incrementEntityMetric("boards_created_by_user_" + event.createdByUserId());
         }
-        log.info("Analytics: Board created '{}' (total: {})",
-                event.boardName(), getMetric("boards_created_total"));
+        log.info("Analytics: Board created '{}'", event.boardName());
     }
 
+    /**
+     * The running total used to be appended to each log line above. That cost an extra Redis GET
+     * per event, paid whether or not INFO was enabled, to report a number the analytics endpoints
+     * already serve.
+     */
     private void incrementMetric(String metricName) {
         metricStore.increment(metricName);
     }
 
-    private long getMetric(String metricName) {
-        return metricStore.get(metricName);
+    /**
+     * A counter keyed by a board or user id, which expires if that entity goes quiet — see
+     * {@link AnalyticsMetricStore#incrementEntityMetric}. Without that, one key per board and per
+     * user accumulated forever and every dashboard read had to SCAN them all.
+     */
+    private void incrementEntityMetric(String metricName) {
+        metricStore.incrementEntityMetric(metricName);
     }
 }

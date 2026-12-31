@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Label } from '../../types';
 import { labelApi } from '../../api';
 import { LabelBadge } from './LabelBadge';
@@ -25,20 +25,20 @@ export const LabelPicker: React.FC<LabelPickerProps> = ({
   const [loading, setLoading] = useState(false);
   const [isOpen, setIsOpen] = useState(false);
 
-  useEffect(() => {
-    if (isOpen) {
-      fetchBoardLabels();
-    }
-  }, [isOpen, boardId]);
-
-  const fetchBoardLabels = async () => {
+  const fetchBoardLabels = useCallback(async () => {
     try {
       const labels = await labelApi.getByBoardId(boardId);
       setBoardLabels(labels);
     } catch (err) {
       console.error('Failed to fetch board labels', err);
     }
-  };
+  }, [boardId]);
+
+  useEffect(() => {
+    if (isOpen) {
+      fetchBoardLabels();
+    }
+  }, [isOpen, fetchBoardLabels]);
 
   const isAssigned = (labelId: number): boolean =>
     assignedLabels.some((l) => l.id === labelId);

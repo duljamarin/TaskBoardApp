@@ -35,6 +35,13 @@ interface BoardState {
   resyncOnConflict: (error: unknown) => Promise<void>;
 }
 
+/**
+ * Reindex `position` to match array order, keeping the identity of cards that already agree so
+ * untouched cards do not re-render.
+ */
+const renumber = (cards: Card[]): Card[] =>
+  cards.map((c, i) => (c.position === i ? c : { ...c, position: i }));
+
 export const useBoardStore = create<BoardState>((set, get) => ({
   boards: [],
   currentBoard: null,
@@ -311,8 +318,15 @@ export const useBoardStore = create<BoardState>((set, get) => ({
       const [card] = sourceList.cards.splice(cardIndex, 1);
       destList.cards.splice(newPosition, 0, { ...card, listId: destListId, position: newPosition });
 
-      // Renumber so positions stay contiguous after the splice.
-      destList.cards = destList.cards.map((c, i) => (c.position === i ? c : { ...c, position: i }));
+      // Renumber both sides so positions stay contiguous after the splice. On a cross-list move the
+      // source list is a different object and keeps a gap where the card was; every card after it
+      // then holds a position one higher than its index, which the next drag reads back out of state
+      // as its `targetPosition` and so lands one slot off. Within one list `sourceList === destList`,
+      // so the single renumber already covers it.
+      destList.cards = renumber(destList.cards);
+      if (sourceList !== destList) {
+        sourceList.cards = renumber(sourceList.cards);
+      }
 
       return {
         currentBoard: {

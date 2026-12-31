@@ -1,0 +1,2706 @@
+openapi: 3.1.0
+
+info:
+  title: TaskBoard API
+  version: "1.0.0"
+  summary: Kanban task management REST API (Spring Boot 4 / Java 25).
+  description: |
+    Hand-written specification derived by reading the controllers, DTO records, the global
+    exception handler and the security configuration in `backend/src/main/java/com/taskboard`.
+    It documents what the backend **actually returns today**, including behaviour that is
+    inconsistent between sibling endpoints. There is no springdoc dependency in this project and
+    this file is not generated; it must be updated by hand when a controller changes.
+
+    ## Authentication
+
+    Stateless JWT. Obtain an access token from `POST /api/v1/auth/login` or
+    `POST /api/v1/auth/register`, then send `Authorization: Bearer <accessToken>` on every other
+    request. `POST /api/v1/auth/refresh` exchanges a refresh token for a new access token.
+
+    Public (`permitAll`) routes, from `config/SecurityConfig.java`:
+      * `/api/v1/auth/**`
+      * `/ws/**` (STOMP handshake; authenticated at the STOMP layer instead)
+      * `/actuator/health`
+
+    Admin-only routes (`hasRole('ADMIN')` at the filter chain):
+      * `/api/v1/admin/**`
+      * `/actuator/**`
+
+    Everything else is `authenticated()`. Finer-grained checks are method-level
+    (`@EnableMethodSecurity`) and delegate to `AuthorizationService` — each operation below lists
+    the exact `@PreAuthorize` expression under `x-preauthorize`.
+
+    Note: role names are stored and returned **with** the `ROLE_` prefix (`Role.RoleName` is
+    `ROLE_USER` / `ROLE_ADMIN` / `ROLE_MODERATOR`), so `roles` arrays contain e.g. `"ROLE_USER"`,
+    not `"USER"`. `hasRole('ADMIN')` adds the prefix itself and therefore matches `ROLE_ADMIN`.
+
+    ## Error shape
+
+    `exception/GlobalExceptionHandler.java` returns `ErrorResponse` for every mapped exception,
+    and `SecurityConfig` writes the same shape from its `AuthenticationEntryPoint` and
+    `AccessDeniedHandler`. The one exception is HTTP 429, which `security/RateLimitingFilter.java`
+    writes as a hand-rolled `{"error": "..."}` body — a **different** schema
+    (`RateLimitErrorResponse`). See `x-notes` on the auth operations.
+
+    `IllegalArgumentException` is **not** mapped by the handler, so the paths that throw it
+    (duplicate registration, duplicate label name, cross-board label assignment) surface as
+    **HTTP 500** with the generic message, not 400/409. These are documented per-operation.
+
+    ## Date and time formats
+
+    `LocalDateTime` fields serialize as ISO-8601 local date-times with no offset or zone
+    (`2026-12-31T10:15:30`). `LocalDate` request fields accept a plain date (`2026-12-31`).
+    Card due dates are **asymmetric**: requests take `LocalDate`, responses return
+    `LocalDateTime` (the service calls `atStartOfDay()`). Echoing a response `dueDate` straight
+    back into a request body is rejected with 400 "Malformed request body".
+
+    ## WebSocket (STOMP) — not an HTTP path
+
+    `controller/WebSocketController.java` is a `@Controller` with `@MessageMapping`, not a REST
+    controller, so it is deliberately absent from `paths` below. Its contract:
+
+      * Endpoint: STOMP over SockJS at `/ws` (see `config/WebSocketConfig.java`).
+        The frontend hardcodes `http://localhost:8080/ws` in `services/websocket.ts`.
+      * Authentication happens on the STOMP `CONNECT` frame, not the HTTP handshake — the SockJS
+        handshake cannot carry an `Authorization` header, which is why `/ws/**` is `permitAll` at
+        the servlet filter chain.
+      * Inbound destination: `/board/{boardId}/subscribe`, handled by
+        `WebSocketController.handleBoardSubscription`. It takes **no payload**, returns nothing and
+        broadcasts nothing — it only logs the acknowledgement. A principal that is not a
+        `UsernamePasswordAuthenticationToken` wrapping a `UserPrincipal` raises
+        `AccessDeniedException`.
+      * `SUBSCRIBE` frames never reach a `@MessageMapping` method; subscription authorization is
+        done by the inbound channel interceptor in `WebSocketConfig`.
+      * Board state is never mutated over STOMP. Clients mutate via REST and the server broadcasts
+        the committed result from `BoardEventListener`.
+
+servers:
+  - url: http://localhost:8080
+    description: Local development (the frontend Vite dev server proxies /api and /ws here)
+
+tags:
+  - name: Auth
+    description: Login, registration and token refresh. Public, and rate limited.
+  - name: Users
+    description: Current user profile and the active-user directory.
+  - name: Admin
+    description: User and role administration. Entire controller is `hasRole('ADMIN')`.
+  - name: Boards
+    description: Board CRUD and per-board activity log.
+  - name: Board Members
+    description: Board membership. Writes require owner-level rights.
+  - name: Lists
+    description: Lists (columns) within a board.
+  - name: Cards
+    description: Cards within a list, including the move operation.
+  - name: Comments
+    description: Card comment threads.
+  - name: Labels
+    description: Board-scoped labels and their assignment to cards.
+  - name: Notifications
+    description: Per-user notification feed.
+  - name: Analytics
+    description: Counters and derived metrics. Reads are authenticated-only; reset is admin-only.
+
+security:
+  - bearerAuth: []
+
+paths:
+
+  # ──────────────────────────────────────────────────────────────── Auth ──
+
+  /api/v1/auth/login:
+    post:
+      tags: [Auth]
+      operationId: login
+      summary: Authenticate and receive a token pair
+      security: []
+      x-preauthorize: none (permitAll)
+      x-notes: >-
+        Rate limited per client IP by RateLimitingFilter (capacity 20 per 1m window, from
+        taskboard.rate-limit). A 429 from that filter does NOT use the ErrorResponse schema.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: Authenticated.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthResponse'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          description: |
+            Bad credentials — `message` is "Invalid username or password". Any other
+            `AuthenticationException` yields "Authentication failed".
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: The account is deactivated ("This account has been deactivated").
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/auth/register:
+    post:
+      tags: [Auth]
+      operationId: register
+      summary: Register a new account and receive a token pair
+      description: >-
+        Creates the user with the default `ROLE_USER` role, then auto-authenticates, so the
+        response is a full token pair identical to login.
+      security: []
+      x-preauthorize: none (permitAll)
+      x-notes: >-
+        A duplicate username or email throws IllegalArgumentException in AuthService, which
+        GlobalExceptionHandler does not map. It therefore returns 500 with the generic message,
+        NOT 409. A duplicate that slips past the existsBy checks and trips the unique index does
+        return 409 (DataIntegrityViolationException).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+      responses:
+        '201':
+          description: Registered and authenticated.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthResponse'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '409':
+          description: A unique constraint tripped at the database level.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          description: |
+            Returned for a duplicate username or email (unmapped `IllegalArgumentException`),
+            as well as for genuine faults. Body is the generic
+            "An unexpected error occurred. Please try again later."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/v1/auth/refresh:
+    post:
+      tags: [Auth]
+      operationId: refreshToken
+      summary: Exchange a refresh token for a new access token
+      description: >-
+        Returns only a new access token; the refresh token is not rotated and is not echoed back.
+        The handler's declared return type is `ResponseEntity<?>` and the body is a controller-private
+        record, so this response schema is derived from that record's components.
+      security: []
+      x-preauthorize: none (permitAll)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RefreshTokenRequest'
+      responses:
+        '200':
+          description: A new access token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenRefreshResponse'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          description: The token is absent, expired, not a REFRESH token, or its user is gone.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: The user account is disabled.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  # ─────────────────────────────────────────────────────────────── Users ──
+
+  /api/v1/users:
+    get:
+      tags: [Users]
+      operationId: listUsers
+      summary: List active users for assignment pickers
+      description: >-
+        Readable by any authenticated caller, which makes it a directory of every active account.
+        Narrower than the admin user view: no email, roles or status.
+      x-preauthorize: none (authenticated only)
+      responses:
+        '200':
+          description: Active users.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/UserSummaryDTO'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/users/me:
+    get:
+      tags: [Users]
+      operationId: getCurrentUser
+      summary: The caller's own profile
+      description: >-
+        Built from the authenticated principal, not a database read, so it reflects the JWT rather
+        than current database state. `roles` here comes from `getAuthorities()`; those authorities
+        are built from the same `ROLE_`-prefixed role names, so the values match `AuthResponse.roles`.
+      x-preauthorize: none (authenticated only)
+      x-notes: Not called anywhere in the frontend (`frontend/src`).
+      responses:
+        '200':
+          description: The current user.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserProfileResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  # ─────────────────────────────────────────────────────────────── Admin ──
+
+  /api/v1/admin/users:
+    get:
+      tags: [Admin]
+      operationId: adminGetAllUsers
+      summary: List all users
+      x-preauthorize: hasRole('ADMIN') (class-level)
+      responses:
+        '200':
+          description: All users.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/UserDTO'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/admin/users/{userId}:
+    parameters:
+      - $ref: '#/components/parameters/UserId'
+    get:
+      tags: [Admin]
+      operationId: adminGetUserById
+      summary: Get one user
+      x-preauthorize: hasRole('ADMIN') (class-level)
+      responses:
+        '200':
+          description: The user.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserDTO'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/admin/users/{userId}/roles:
+    parameters:
+      - $ref: '#/components/parameters/UserId'
+    post:
+      tags: [Admin]
+      operationId: adminAssignRole
+      summary: Assign a role to a user
+      description: >-
+        Returns 200 with the updated user, not 201 — the sibling create-style operations in this
+        API return 201.
+      x-preauthorize: hasRole('ADMIN') (class-level)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RoleAssignmentRequest'
+      responses:
+        '200':
+          description: The updated user.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserDTO'
+        '400':
+          description: |
+            Bean-validation failure (blank `roleName`), or an unknown role name
+            (`InvalidRequestException` → "Invalid role name: ...").
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/admin/users/{userId}/roles/{roleName}:
+    parameters:
+      - $ref: '#/components/parameters/UserId'
+      - name: roleName
+        in: path
+        required: true
+        description: Role name including the `ROLE_` prefix, e.g. `ROLE_MODERATOR`.
+        schema:
+          type: string
+    delete:
+      tags: [Admin]
+      operationId: adminRemoveRole
+      summary: Remove a role from a user
+      description: >-
+        Returns 200 with the updated user — unlike every other DELETE in this API, which returns
+        204 with no body.
+      x-preauthorize: hasRole('ADMIN') (class-level)
+      responses:
+        '200':
+          description: The updated user.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserDTO'
+        '400':
+          description: |
+            Unknown role name, or an attempt to remove the user's only role
+            ("Cannot remove the only role from a user").
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/admin/users/{userId}/status:
+    parameters:
+      - $ref: '#/components/parameters/UserId'
+    patch:
+      tags: [Admin]
+      operationId: adminToggleUserStatus
+      summary: Toggle a user's active flag
+      description: Takes no request body; the new value is the negation of the current one.
+      x-preauthorize: hasRole('ADMIN') (class-level)
+      responses:
+        '200':
+          description: The updated user.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserDTO'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/admin/roles:
+    get:
+      tags: [Admin]
+      operationId: adminGetAllRoles
+      summary: List all roles
+      x-preauthorize: hasRole('ADMIN') (class-level)
+      responses:
+        '200':
+          description: All roles.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/RoleDTO'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  # ────────────────────────────────────────────────────────────── Boards ──
+
+  /api/v1/boards:
+    get:
+      tags: [Boards]
+      operationId: getAllBoards
+      summary: Boards visible to the caller
+      description: >-
+        Regular users get boards they are a member of; admins and moderators get every
+        non-archived board. Returns each board with `lists`, each list's `cards` and each board's
+        `members` fully populated (`BoardDTO.fromWithDetails`).
+      x-preauthorize: none (authenticated only); visibility is decided inside the service
+      responses:
+        '200':
+          description: Visible boards, fully populated.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/BoardDTO'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+    post:
+      tags: [Boards]
+      operationId: createBoard
+      summary: Create a board
+      description: >-
+        The authenticated caller becomes the owner. The response is built with
+        `BoardDTO.fromWithMembers`, so `lists` is always `[]` and `members` contains only the
+        newly created owner membership.
+      x-preauthorize: none (authenticated only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateBoardRequest'
+      responses:
+        '201':
+          description: The created board, with `lists` empty.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BoardDTO'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/boards/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [Boards]
+      operationId: getBoard
+      summary: Get a board with its lists and cards
+      description: >-
+        Fully populated (`BoardDTO.fromWithDetails`): `lists`, each list's `cards`, each card's
+        `labels`, and `members`.
+      x-preauthorize: "@authorizationService.canAccessBoard(#id)"
+      responses:
+        '200':
+          description: The board, fully populated.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BoardDTO'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+    put:
+      tags: [Boards]
+      operationId: updateBoard
+      summary: Update a board
+      description: >-
+        Replaces `name` and `description` unconditionally; `color` is applied only when non-null,
+        so omitting it keeps the current colour. Unlike `CreateBoardRequest`, `UpdateBoardRequest`
+        has no colour default.
+      x-preauthorize: "@authorizationService.canModifyBoard(#id)"
+      x-notes: >-
+        The response uses BoardDTO.fromWithMembers, so `lists` is ALWAYS an empty array even
+        though GET on the same path returns it populated. A client that replaces its cached board
+        with this response loses the board's lists and cards until it refetches.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateBoardRequest'
+      responses:
+        '200':
+          description: The updated board, with `lists` always empty.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BoardDTO'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+    delete:
+      tags: [Boards]
+      operationId: deleteBoard
+      summary: Delete (archive) a board
+      description: Soft delete — the board is archived, not removed.
+      x-preauthorize: "@authorizationService.canDeleteBoard(#id)"
+      responses:
+        '204':
+          description: Archived. No body.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/boards/{id}/activity:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [Boards]
+      operationId: getBoardActivity
+      summary: Recent activity for a board
+      x-preauthorize: "@authorizationService.canAccessBoard(#id)"
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          description: Maximum number of entries. Validated by `@Min(1) @Max(100)`.
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            maximum: 100
+            default: 20
+      responses:
+        '200':
+          description: Activity entries, newest first.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ActivityLogDTO'
+        '400':
+          description: >-
+            `limit` outside 1..100 (ConstraintViolationException → "Validation failed" with
+            `validationErrors`), or a non-numeric `limit`/`id`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  # ─────────────────────────────────────────────────────── Board Members ──
+
+  /api/v1/boards/{boardId}/members:
+    parameters:
+      - $ref: '#/components/parameters/BoardId'
+    get:
+      tags: [Board Members]
+      operationId: getBoardMembers
+      summary: List a board's members
+      x-preauthorize: "@authorizationService.canAccessBoard(#boardId)"
+      responses:
+        '200':
+          description: Members, owner first then alphabetically by username within a role.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/BoardMemberDTO'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/boards/{boardId}/members/{userId}:
+    parameters:
+      - $ref: '#/components/parameters/BoardId'
+      - $ref: '#/components/parameters/UserId'
+    post:
+      tags: [Board Members]
+      operationId: addBoardMember
+      summary: Add a member, or change an existing member's role
+      description: >-
+        The role is a **query parameter**, not a request body. Adding a member requires
+        owner-level rights (`canDeleteBoard`), not the editor rights that content changes need,
+        so that an editor cannot promote themselves to owner.
+      x-preauthorize: "@authorizationService.canDeleteBoard(#boardId)"
+      parameters:
+        - name: role
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/BoardMemberRole'
+      responses:
+        '201':
+          description: The created or updated membership.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BoardMemberDTO'
+        '400':
+          description: An unknown `role` value, or a non-numeric path id.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: |
+            `role=OWNER` was requested, or the target is the current owner whose role cannot be
+            changed (`ConflictException`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+    delete:
+      tags: [Board Members]
+      operationId: removeBoardMember
+      summary: Remove a member
+      x-preauthorize: "@authorizationService.canDeleteBoard(#boardId)"
+      responses:
+        '204':
+          description: Removed. No body.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: The target is the board owner ("Cannot remove the board owner").
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  # ─────────────────────────────────────────────────────────────── Lists ──
+
+  /api/v1/lists:
+    post:
+      tags: [Lists]
+      operationId: createList
+      summary: Create a list
+      description: >-
+        Authorization reads `boardId` out of the request body
+        (`@PreAuthorize("@authorizationService.canModifyBoard(#request.boardId())")`). The response
+        is built with `ListDTO.from`, so `cards` is always `[]`.
+      x-preauthorize: "@authorizationService.canModifyBoard(#request.boardId())"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateListRequest'
+      responses:
+        '201':
+          description: The created list, with `cards` empty.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListDTO'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/lists/board/{boardId}:
+    parameters:
+      - $ref: '#/components/parameters/BoardId'
+    get:
+      tags: [Lists]
+      operationId: getListsByBoard
+      summary: List a board's lists
+      description: >-
+        Ordered by position ascending. Mapped with `ListDTO::from`, so every element's `cards`
+        array is empty.
+      x-preauthorize: "@authorizationService.canAccessBoard(#boardId)"
+      x-notes: >-
+        Inconsistent with GET /api/v1/lists/{id}, which returns the same type with `cards`
+        populated.
+      responses:
+        '200':
+          description: The board's lists, each with `cards` always empty.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ListDTO'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/lists/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [Lists]
+      operationId: getList
+      summary: Get a list with its cards
+      description: Built with `ListDTO.fromWithCards`, so `cards` is populated.
+      x-preauthorize: "@authorizationService.canAccessList(#id)"
+      responses:
+        '200':
+          description: The list, with `cards` populated.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListDTO'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+    put:
+      tags: [Lists]
+      operationId: updateList
+      summary: Update a list
+      description: >-
+        `UpdateListRequest` has no `boardId` — a list cannot change boards. `position` is optional;
+        omitting it leaves the list where it is.
+      x-preauthorize: "@authorizationService.canModifyList(#id)"
+      x-notes: >-
+        The response uses ListDTO.from, so `cards` is always empty even though GET on this same
+        path returns it populated.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateListRequest'
+      responses:
+        '200':
+          description: The updated list, with `cards` always empty.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListDTO'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+    delete:
+      tags: [Lists]
+      operationId: deleteList
+      summary: Delete a list
+      x-preauthorize: "@authorizationService.canModifyList(#id)"
+      responses:
+        '204':
+          description: Deleted. No body.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  # ─────────────────────────────────────────────────────────────── Cards ──
+
+  /api/v1/cards:
+    post:
+      tags: [Cards]
+      operationId: createCard
+      summary: Create a card
+      description: >-
+        Authorization reads `listId` out of the request body. `priority` defaults to `MEDIUM` in
+        the record's canonical constructor when omitted or explicitly null.
+      x-preauthorize: "@authorizationService.canModifyList(#request.listId())"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateCardRequest'
+      responses:
+        '201':
+          description: The created card.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CardDTO'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/cards/list/{listId}:
+    parameters:
+      - name: listId
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+    get:
+      tags: [Cards]
+      operationId: getCardsByList
+      summary: List a list's cards
+      x-preauthorize: "@authorizationService.canAccessList(#listId)"
+      responses:
+        '200':
+          description: The list's cards.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/CardDTO'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/cards/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [Cards]
+      operationId: getCard
+      summary: Get a card
+      x-preauthorize: "@authorizationService.canAccessCard(#id)"
+      responses:
+        '200':
+          description: The card.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CardDTO'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+    put:
+      tags: [Cards]
+      operationId: updateCard
+      summary: Update a card
+      description: >-
+        A true replace of the card's editable fields: every field is applied as given, so omitting
+        `assignedToId` or `dueDate` **clears** it rather than leaving the previous value. The card
+        keeps its list and position — use the move operation to relocate it. `priority` defaults to
+        `MEDIUM` when omitted.
+      x-preauthorize: "@authorizationService.canModifyCard(#id)"
+      x-notes: >-
+        `dueDate` is accepted as a date (LocalDate) but returned as a date-time (LocalDateTime at
+        start of day). Sending back the value from a previous response yields 400
+        "Malformed request body".
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateCardRequest'
+      responses:
+        '200':
+          description: The updated card.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CardDTO'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+    delete:
+      tags: [Cards]
+      operationId: deleteCard
+      summary: Delete a card
+      x-preauthorize: "@authorizationService.canModifyCard(#id)"
+      responses:
+        '204':
+          description: Deleted. No body.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/cards/{id}/move:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [Cards]
+      operationId: moveCard
+      summary: Move a card to a different list or position
+      description: >-
+        Authorization is checked against the **source** card only. The target list must belong to
+        the same board, which the service enforces with a 400 rather than a 403.
+      x-preauthorize: "@authorizationService.canModifyCard(#id)"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CardMoveDTO'
+      responses:
+        '200':
+          description: The moved card.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CardDTO'
+        '400':
+          description: |
+            Bean-validation failure, or "Cannot move card to a list on a different board"
+            (`InvalidRequestException`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: >-
+            Concurrent repositioning lost the race (`ConflictException` from
+            `CardMovementService`, or an optimistic-locking failure).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  # ──────────────────────────────────────────────────────────── Comments ──
+
+  /api/v1/cards/{cardId}/comments:
+    parameters:
+      - $ref: '#/components/parameters/CardId'
+    get:
+      tags: [Comments]
+      operationId: getComments
+      summary: Get a card's comment thread
+      description: Redis-cached.
+      x-preauthorize: "@authorizationService.canAccessCard(#cardId)"
+      responses:
+        '200':
+          description: The thread.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/CommentDTO'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+    post:
+      tags: [Comments]
+      operationId: addComment
+      summary: Add a comment to a card
+      description: >-
+        Any caller with read access to the card may comment — read access, not modify access, is
+        the check here.
+      x-preauthorize: "@authorizationService.canAccessCard(#cardId)"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateCommentRequest'
+      responses:
+        '201':
+          description: The created comment.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CommentDTO'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/comments/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    put:
+      tags: [Comments]
+      operationId: updateComment
+      summary: Edit a comment
+      description: >-
+        Only the original author may edit — an admin can delete a comment but not rewrite it.
+        Reuses `CreateCommentRequest` as its body.
+      x-preauthorize: "@authorizationService.isCommentAuthor(#id)"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateCommentRequest'
+      responses:
+        '200':
+          description: The updated comment, with `edited` set.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CommentDTO'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+    delete:
+      tags: [Comments]
+      operationId: deleteComment
+      summary: Delete a comment
+      description: The original author or an admin.
+      x-preauthorize: "@authorizationService.canModifyComment(#id)"
+      responses:
+        '204':
+          description: Deleted. No body.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  # ────────────────────────────────────────────────────────────── Labels ──
+
+  /api/v1/boards/{boardId}/labels:
+    parameters:
+      - $ref: '#/components/parameters/BoardId'
+    get:
+      tags: [Labels]
+      operationId: getLabelsByBoard
+      summary: List a board's labels
+      x-preauthorize: "@authorizationService.canAccessBoard(#boardId)"
+      responses:
+        '200':
+          description: The board's labels.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/LabelDTO'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+    post:
+      tags: [Labels]
+      operationId: createLabel
+      summary: Create a label on a board
+      x-preauthorize: "@authorizationService.canModifyBoard(#boardId)"
+      x-notes: >-
+        A duplicate label name on the same board throws IllegalArgumentException, which
+        GlobalExceptionHandler does not map — it returns 500, not 409.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateLabelRequest'
+      responses:
+        '201':
+          description: The created label.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LabelDTO'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          description: |
+            A genuine fault, or a duplicate label name on the board (unmapped
+            `IllegalArgumentException`). Body is the generic
+            "An unexpected error occurred. Please try again later."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/v1/labels/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    put:
+      tags: [Labels]
+      operationId: updateLabel
+      summary: Update a label
+      description: >-
+        Reuses `CreateLabelRequest` as its body. An omitted `color` keeps the stored one, so a
+        rename does not repaint the label.
+      x-preauthorize: "@authorizationService.canModifyLabel(#id)"
+      x-notes: Renaming to a name already used on the board returns 500, as for create.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateLabelRequest'
+      responses:
+        '200':
+          description: The updated label.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LabelDTO'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          description: A genuine fault, or a duplicate label name (unmapped `IllegalArgumentException`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    delete:
+      tags: [Labels]
+      operationId: deleteLabel
+      summary: Delete a label
+      x-preauthorize: "@authorizationService.canModifyLabel(#id)"
+      responses:
+        '204':
+          description: Deleted. No body.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/cards/{cardId}/labels:
+    parameters:
+      - $ref: '#/components/parameters/CardId'
+    get:
+      tags: [Labels]
+      operationId: getCardLabels
+      summary: List a card's labels
+      x-preauthorize: "@authorizationService.canAccessCard(#cardId)"
+      responses:
+        '200':
+          description: The card's labels.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/LabelDTO'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/cards/{cardId}/labels/{labelId}:
+    parameters:
+      - $ref: '#/components/parameters/CardId'
+      - name: labelId
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+    post:
+      tags: [Labels]
+      operationId: assignLabel
+      summary: Assign a label to a card
+      description: >-
+        Returns `200 OK` with an **empty body** (`ResponseEntity.ok().build()`), not 201 and not
+        204 — its sibling remove operation on the same path returns 204.
+      x-preauthorize: "@authorizationService.canModifyCard(#cardId)"
+      x-notes: >-
+        Assigning a label from a different board throws IllegalArgumentException, which is
+        unmapped — it returns 500, not 400.
+      responses:
+        '200':
+          description: Assigned. Empty body.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          description: >-
+            A genuine fault, or "Label and card must belong to the same board" (unmapped
+            `IllegalArgumentException`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    delete:
+      tags: [Labels]
+      operationId: removeLabel
+      summary: Remove a label from a card
+      x-preauthorize: "@authorizationService.canModifyCard(#cardId)"
+      responses:
+        '204':
+          description: Removed. No body.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  # ─────────────────────────────────────────────────────── Notifications ──
+
+  /api/v1/notifications:
+    get:
+      tags: [Notifications]
+      operationId: getNotifications
+      summary: The caller's notification feed, newest first
+      description: >-
+        Returns a Spring Data `Page<NotificationDTO>` serialized by Jackson. `content`,
+        `totalElements`, `totalPages`, `number`, `size`, `first`, `last`, `numberOfElements` and
+        `empty` are present; the exact `sort` / `pageable` sub-objects depend on the Spring Data
+        version and were NOT verified by running the application — only `content`, `totalPages`
+        and `totalElements` are consumed by the frontend.
+      x-preauthorize: none (authenticated only); scoped to the caller's own user id in the service
+      parameters:
+        - name: page
+          in: query
+          required: false
+          schema:
+            type: integer
+            format: int32
+            minimum: 0
+            default: 0
+        - name: size
+          in: query
+          required: false
+          description: Bounded by `@Min(1) @Max(100)` so one request cannot ask for the whole history.
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            maximum: 100
+            default: 20
+      responses:
+        '200':
+          description: A page of notifications.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotificationPage'
+        '400':
+          description: '`page` or `size` out of range (ConstraintViolationException).'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/notifications/unread:
+    get:
+      tags: [Notifications]
+      operationId: getUnreadNotifications
+      summary: All unread notifications, newest first
+      description: Unbounded — unlike the paged feed, this returns every unread row for the caller.
+      x-preauthorize: none (authenticated only)
+      responses:
+        '200':
+          description: Unread notifications.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/NotificationDTO'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/notifications/unread/count:
+    get:
+      tags: [Notifications]
+      operationId: getUnreadCount
+      summary: Number of unread notifications
+      description: >-
+        An inline `Map.of("count", ...)`, not a named DTO — the only endpoint family in this API
+        that returns an ad-hoc map.
+      x-preauthorize: none (authenticated only)
+      responses:
+        '200':
+          description: The count.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UnreadCountResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/notifications/{id}/read:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    patch:
+      tags: [Notifications]
+      operationId: markNotificationAsRead
+      summary: Mark one notification as read
+      description: >-
+        No `@PreAuthorize`; ownership is enforced in the service by looking the row up with
+        `findByIdAndUserId`. A notification belonging to another user is therefore reported as
+        **404**, not 403.
+      x-preauthorize: none (ownership enforced in NotificationService)
+      responses:
+        '200':
+          description: The updated notification.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotificationDTO'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: No such notification, or it belongs to another user.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/notifications/read-all:
+    patch:
+      tags: [Notifications]
+      operationId: markAllNotificationsAsRead
+      summary: Mark every notification as read
+      description: Returns an inline `Map.of("updated", <rows>)`, not a named DTO.
+      x-preauthorize: none (authenticated only)
+      responses:
+        '200':
+          description: How many rows were updated.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MarkAllReadResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/notifications/test:
+    post:
+      tags: [Notifications]
+      operationId: sendTestNotification
+      summary: Create a diagnostic notification for the caller (admin only)
+      description: >-
+        Bypasses RabbitMQ and writes directly. Creates a `CARD_ASSIGNED` notification with fixed
+        title and message and no reference.
+      x-preauthorize: hasRole('ADMIN')
+      x-notes: >-
+        Returns 200, not the 201 that every other create in this API returns. Not called anywhere
+        in the frontend.
+      responses:
+        '200':
+          description: The created notification.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotificationDTO'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  # ─────────────────────────────────────────────────────────── Analytics ──
+
+  /api/v1/analytics:
+    get:
+      tags: [Analytics]
+      operationId: getAllMetrics
+      summary: Every analytics counter as raw name/value pairs
+      x-preauthorize: none (authenticated only)
+      x-notes: >-
+        The analytics read endpoints carry no authorization beyond being authenticated; any
+        logged-in user sees instance-wide figures. Only the reset is restricted.
+      responses:
+        '200':
+          description: All counters.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AnalyticsMetricsResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/analytics/overview:
+    get:
+      tags: [Analytics]
+      operationId: getAnalyticsOverview
+      summary: Summary statistics across boards and cards
+      x-preauthorize: none (authenticated only)
+      responses:
+        '200':
+          description: Overview metrics.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AnalyticsOverviewResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/analytics/cards:
+    get:
+      tags: [Analytics]
+      operationId: getCardMetrics
+      summary: Card counters including the per-priority breakdown
+      x-preauthorize: none (authenticated only)
+      responses:
+        '200':
+          description: Card metrics.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CardAnalyticsResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/analytics/boards:
+    get:
+      tags: [Analytics]
+      operationId: getBoardMetrics
+      summary: Board counters
+      x-preauthorize: none (authenticated only)
+      responses:
+        '200':
+          description: Board metrics.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BoardAnalyticsResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/analytics/reset:
+    delete:
+      tags: [Analytics]
+      operationId: resetMetrics
+      summary: Reset all analytics counters (admin only)
+      description: >-
+        DELETE and admin-only on purpose: as a GET this was reachable by any authenticated user,
+        and by anything that follows links.
+      x-preauthorize: hasRole('ADMIN')
+      x-notes: >-
+        Returns 200 with a MetricsResetResponse body. The frontend's `resetMetrics` is typed
+        `Promise<void>` and discards it.
+      responses:
+        '200':
+          description: The reset outcome.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MetricsResetResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+components:
+
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: >-
+        Access token from `/api/v1/auth/login`, `/api/v1/auth/register` or `/api/v1/auth/refresh`.
+        Validated by `security/JwtAuthenticationFilter`. Access tokens live 30 minutes
+        (`app.jwt.expiration-ms`), refresh tokens 24 hours (`app.jwt.refresh-expiration-ms`).
+
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: integer
+        format: int64
+    BoardId:
+      name: boardId
+      in: path
+      required: true
+      schema:
+        type: integer
+        format: int64
+    CardId:
+      name: cardId
+      in: path
+      required: true
+      schema:
+        type: integer
+        format: int64
+    UserId:
+      name: userId
+      in: path
+      required: true
+      schema:
+        type: integer
+        format: int64
+
+  responses:
+    ValidationFailed:
+      description: >-
+        Bean validation rejected the body. `message` is "Validation failed" and `validationErrors`
+        maps field name to message. A malformed or unparseable body instead yields
+        "Malformed request body" with no `validationErrors`.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ValidationErrorResponse'
+    BadRequest:
+      description: >-
+        A path variable or query parameter could not be converted (for example a non-numeric id),
+        or a required parameter was missing.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Unauthorized:
+      description: >-
+        No token, or an invalid or expired one. Written by `SecurityConfig`'s
+        `AuthenticationEntryPoint` ("Authentication required. Provide a valid access token.").
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Forbidden:
+      description: >-
+        Authenticated but not permitted — a failed `@PreAuthorize`, a missing role, or a
+        deactivated account. Message is "Access denied. You do not have permission to access this
+        resource."
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    NotFound:
+      description: >-
+        No such resource (`ResourceNotFoundException`), a row that disappeared
+        (`EntityNotFoundException` → "The requested resource was not found"), or an unmapped URL
+        (`NoResourceFoundException` → "No such endpoint").
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    MethodNotAllowed:
+      description: The HTTP method is not supported on this path.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Conflict:
+      description: >-
+        A domain conflict (`ConflictException`), a unique or foreign-key constraint
+        ("The request conflicts with existing data"), or optimistic locking
+        ("This item was changed by someone else. Reload and try again.").
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    RateLimited:
+      description: >-
+        Per-IP rate limit exceeded on `/api/v1/auth/**`. NOTE: this body is written directly by
+        `RateLimitingFilter` and does NOT use the `ErrorResponse` schema — it has only an `error`
+        field, with no `timestamp`, `status`, `message` or `path`.
+      headers:
+        Retry-After:
+          description: Seconds until the bucket refills (at least 1).
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/RateLimitErrorResponse'
+    ServiceUnavailable:
+      description: >-
+        A row lock could not be acquired in time (`PessimisticLockingFailureException` →
+        "The item is busy. Please try again."). Transient; the client may retry.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    InternalServerError:
+      description: >-
+        An unmapped exception. Body carries the generic "An unexpected error occurred. Please try
+        again later."; the cause is logged with a stack trace, never returned.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+  schemas:
+
+    # ── Errors ────────────────────────────────────────────────────────────
+
+    ErrorResponse:
+      type: object
+      description: '`exception/ErrorResponse.java`. Returned by every handler in `GlobalExceptionHandler` and by the security filter chain''s 401/403 writers.'
+      required: [timestamp, status, error, path]
+      properties:
+        timestamp:
+          type: string
+          format: date-time
+          description: Server-local `LocalDateTime`, no offset or zone.
+          examples: ['2026-12-31T10:15:30.123456']
+        status:
+          type: integer
+          format: int32
+          examples: [404]
+        error:
+          type: string
+          description: The HTTP reason phrase.
+          examples: ['Not Found']
+        message:
+          type: [string, 'null']
+          examples: ['Board not found with id: 42']
+        path:
+          type: string
+          examples: ['/api/v1/boards/42']
+        validationErrors:
+          type: [object, 'null']
+          description: >-
+            Present (and non-null) only on a 400 raised by bean validation or a constraint
+            violation. Serialized as `null` on every other error, since the record component is
+            always present.
+          additionalProperties:
+            type: string
+
+    ValidationErrorResponse:
+      description: An `ErrorResponse` whose `validationErrors` is populated.
+      allOf:
+        - $ref: '#/components/schemas/ErrorResponse'
+      examples:
+        - timestamp: '2026-12-31T10:15:30.123456'
+          status: 400
+          error: 'Bad Request'
+          message: 'Validation failed'
+          path: '/api/v1/boards'
+          validationErrors:
+            name: 'Board name is required'
+
+    RateLimitErrorResponse:
+      type: object
+      description: >-
+        The 429 body written by `security/RateLimitingFilter`. Deliberately modelled separately:
+        it shares no field with `ErrorResponse`.
+      required: [error]
+      properties:
+        error:
+          type: string
+          const: 'Too many requests. Please try again later.'
+
+    # ── Enums ─────────────────────────────────────────────────────────────
+
+    Priority:
+      type: string
+      enum: [LOW, MEDIUM, HIGH, CRITICAL]
+
+    BoardMemberRole:
+      type: string
+      enum: [OWNER, EDITOR, MEMBER]
+      default: MEMBER
+      description: >-
+        `MEMBER` is read access plus card assignment, `EDITOR` may modify board content, `OWNER`
+        has full control. `OWNER` cannot be assigned through the add-member operation.
+
+    ActivityType:
+      type: string
+      enum:
+        - BOARD_CREATED
+        - BOARD_UPDATED
+        - BOARD_ARCHIVED
+        - LIST_CREATED
+        - LIST_UPDATED
+        - LIST_DELETED
+        - CARD_CREATED
+        - CARD_UPDATED
+        - CARD_MOVED
+        - CARD_DELETED
+        - COMMENT_ADDED
+
+    NotificationType:
+      type: string
+      enum:
+        - CARD_ASSIGNED
+        - CARD_MOVED
+        - COMMENT_ADDED
+        - CARD_DUE_SOON
+        - BOARD_SHARED
+
+    RoleName:
+      type: string
+      enum: [ROLE_USER, ROLE_ADMIN, ROLE_MODERATOR]
+      description: Role names carry the `ROLE_` prefix in both storage and JSON.
+
+    # ── Requests ──────────────────────────────────────────────────────────
+
+    LoginRequest:
+      type: object
+      required: [username, password]
+      properties:
+        username:
+          type: string
+          minLength: 3
+          maxLength: 50
+        password:
+          type: string
+          format: password
+          minLength: 6
+          maxLength: 100
+
+    RegisterRequest:
+      type: object
+      required: [username, email, password]
+      properties:
+        username:
+          type: string
+          minLength: 3
+          maxLength: 50
+        email:
+          type: string
+          format: email
+          maxLength: 100
+        password:
+          type: string
+          format: password
+          minLength: 6
+          maxLength: 100
+        fullName:
+          type: [string, 'null']
+          maxLength: 100
+          description: Optional — only `@Size`, no `@NotBlank`.
+
+    RefreshTokenRequest:
+      type: object
+      required: [refreshToken]
+      properties:
+        refreshToken:
+          type: string
+          minLength: 1
+
+    RoleAssignmentRequest:
+      type: object
+      required: [roleName]
+      properties:
+        roleName:
+          allOf:
+            - $ref: '#/components/schemas/RoleName'
+          description: >-
+            Only `@NotBlank` at the bean-validation layer; an unknown name is rejected by
+            `AdminService` with a 400 rather than by the schema.
+
+    CreateBoardRequest:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        description:
+          type: [string, 'null']
+          maxLength: 1000
+        color:
+          type: string
+          default: '#3498db'
+          description: >-
+            Defaulted to `#3498db` in the record's canonical constructor when omitted or null.
+            No format validation — any string is accepted.
+
+    UpdateBoardRequest:
+      type: object
+      description: >-
+        No `ownerId`: ownership changes are not possible through this operation. Unlike
+        `CreateBoardRequest` there is **no colour default**, but the service only applies `color`
+        when non-null, so omitting it keeps the board's current colour.
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        description:
+          type: [string, 'null']
+          maxLength: 1000
+        color:
+          type: [string, 'null']
+
+    CreateListRequest:
+      type: object
+      required: [name, boardId]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        boardId:
+          type: integer
+          format: int64
+          description: Also read by the `@PreAuthorize` expression on the create operation.
+        position:
+          type: [integer, 'null']
+          format: int32
+          minimum: 0
+
+    UpdateListRequest:
+      type: object
+      description: No `boardId` — a list cannot change boards.
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        position:
+          type: [integer, 'null']
+          format: int32
+          minimum: 0
+          description: Omitted leaves the list where it is.
+
+    CreateCardRequest:
+      type: object
+      required: [title, listId]
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 255
+        description:
+          type: [string, 'null']
+          maxLength: 5000
+        listId:
+          type: integer
+          format: int64
+          description: Also read by the `@PreAuthorize` expression on the create operation.
+        position:
+          type: [integer, 'null']
+          format: int32
+          minimum: 0
+        priority:
+          allOf:
+            - $ref: '#/components/schemas/Priority'
+          default: MEDIUM
+          description: Defaulted to `MEDIUM` in the canonical constructor when omitted or null.
+        dueDate:
+          type: [string, 'null']
+          format: date
+          description: >-
+            A plain `LocalDate` (`2026-12-31`). Stored — and returned by `CardDTO` — as the
+            corresponding `LocalDateTime` at start of day.
+        assignedToId:
+          type: [integer, 'null']
+          format: int64
+
+    UpdateCardRequest:
+      type: object
+      description: >-
+        A replace, not a merge: every field is applied as given, so omitting `assignedToId` or
+        `dueDate` clears it. No `listId` or `position` — use the move operation.
+      required: [title]
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 255
+        description:
+          type: [string, 'null']
+          maxLength: 5000
+        priority:
+          allOf:
+            - $ref: '#/components/schemas/Priority'
+          default: MEDIUM
+        dueDate:
+          type: [string, 'null']
+          format: date
+          description: Plain `LocalDate`. Omit or send null to clear.
+        assignedToId:
+          type: [integer, 'null']
+          format: int64
+          description: Omit or send null to unassign.
+
+    CardMoveDTO:
+      type: object
+      required: [newListId, newPosition]
+      properties:
+        newListId:
+          type: integer
+          format: int64
+          description: Must belong to the same board, or the request is rejected with 400.
+        newPosition:
+          type: integer
+          format: int32
+          minimum: 0
+
+    CreateCommentRequest:
+      type: object
+      description: Shared by comment create (POST) and comment edit (PUT).
+      required: [content]
+      properties:
+        content:
+          type: string
+          minLength: 1
+          maxLength: 5000
+          description: '`@NotBlank` plus `@Size(max = 5000)` — there is no explicit minimum.'
+
+    CreateLabelRequest:
+      type: object
+      description: Shared by label create and label update.
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 50
+        color:
+          type: string
+          default: '#3498db'
+          description: >-
+            On create, an omitted or null colour is defaulted to `#3498db` by `createLabel`.
+            On update, null means "not supplied" and the stored colour is kept — the record
+            deliberately does not default it, so a rename cannot repaint the label.
+            No format validation — any string is accepted.
+
+    # ── Responses ─────────────────────────────────────────────────────────
+
+    AuthResponse:
+      type: object
+      required: [accessToken, refreshToken, tokenType, userId, username, email, roles]
+      properties:
+        accessToken:
+          type: string
+        refreshToken:
+          type: string
+        tokenType:
+          type: string
+          default: Bearer
+        userId:
+          type: integer
+          format: int64
+        username:
+          type: string
+        email:
+          type: string
+          format: email
+        roles:
+          type: array
+          description: Never null — normalised to `[]` in the canonical constructor.
+          items:
+            $ref: '#/components/schemas/RoleName'
+
+    TokenRefreshResponse:
+      type: object
+      description: >-
+        Body of `POST /api/v1/auth/refresh`. Declared as a `private record` nested inside
+        `AuthController`, so there is no shared DTO for it and no refresh token is returned.
+      required: [accessToken, tokenType]
+      properties:
+        accessToken:
+          type: string
+        tokenType:
+          type: string
+          const: Bearer
+
+    UserProfileResponse:
+      type: object
+      description: Built from the authenticated principal, not a database read.
+      required: [id, username, email, roles]
+      properties:
+        id:
+          type: integer
+          format: int64
+        username:
+          type: string
+        email:
+          type: string
+          format: email
+        roles:
+          type: array
+          description: >-
+            From `getAuthorities()`. The authorities are created from the same `ROLE_`-prefixed
+            names, so these values match `AuthResponse.roles` and `UserDTO.roles`.
+          items:
+            $ref: '#/components/schemas/RoleName'
+
+    UserSummaryDTO:
+      type: object
+      description: >-
+        Minimal user view for assignment pickers. Deliberately narrower than `UserDTO` — no email,
+        roles or status.
+      required: [id, username]
+      properties:
+        id:
+          type: integer
+          format: int64
+        username:
+          type: string
+        fullName:
+          type: [string, 'null']
+
+    UserDTO:
+      type: object
+      description: Admin user view.
+      required: [id, username, email, active, roles]
+      properties:
+        id:
+          type: integer
+          format: int64
+        username:
+          type: string
+        email:
+          type: string
+          format: email
+        fullName:
+          type: [string, 'null']
+        active:
+          type: boolean
+        roles:
+          type: array
+          items:
+            $ref: '#/components/schemas/RoleName'
+        createdAt:
+          type: [string, 'null']
+          format: date-time
+        updatedAt:
+          type: [string, 'null']
+          format: date-time
+
+    RoleDTO:
+      type: object
+      required: [id, name]
+      properties:
+        id:
+          type: integer
+          format: int64
+        name:
+          $ref: '#/components/schemas/RoleName'
+
+    BoardDTO:
+      type: object
+      description: >-
+        Whether `lists` is populated depends on which operation produced it — see the per-operation
+        descriptions. `lists` and `members` are never null (normalised to `[]`).
+      required: [id, name, archived, lists, members]
+      properties:
+        id:
+          type: integer
+          format: int64
+        name:
+          type: string
+        description:
+          type: [string, 'null']
+        color:
+          type: [string, 'null']
+        ownerId:
+          type: [integer, 'null']
+          format: int64
+          description: Null when the board has no owner.
+        ownerUsername:
+          type: [string, 'null']
+        archived:
+          type: boolean
+          description: A deleted board is archived rather than removed.
+        lists:
+          type: array
+          description: >-
+            Populated by `GET /api/v1/boards` and `GET /api/v1/boards/{id}`; ALWAYS empty from
+            `POST /api/v1/boards` and `PUT /api/v1/boards/{id}`.
+          items:
+            $ref: '#/components/schemas/ListDTO'
+        members:
+          type: array
+          items:
+            $ref: '#/components/schemas/BoardMemberDTO'
+        createdAt:
+          type: [string, 'null']
+          format: date-time
+        updatedAt:
+          type: [string, 'null']
+          format: date-time
+
+    BoardMemberDTO:
+      type: object
+      required: [id, userId, username, role]
+      properties:
+        id:
+          type: integer
+          format: int64
+          description: The membership row's id, not the user's id.
+        userId:
+          type: integer
+          format: int64
+        username:
+          type: string
+        fullName:
+          type: [string, 'null']
+        role:
+          allOf:
+            - $ref: '#/components/schemas/BoardMemberRole'
+          description: Flattened to the enum's name by the mapper; typed as `String` on the record.
+        createdAt:
+          type: [string, 'null']
+          format: date-time
+
+    ListDTO:
+      type: object
+      description: >-
+        Whether `cards` is populated depends on which operation produced it. `cards` is never null
+        (normalised to `[]`).
+      required: [id, name, boardId, cards]
+      properties:
+        id:
+          type: integer
+          format: int64
+        name:
+          type: string
+        boardId:
+          type: integer
+          format: int64
+        position:
+          type: [integer, 'null']
+          format: int32
+        cards:
+          type: array
+          description: >-
+            Populated by `GET /api/v1/lists/{id}` and inside a fully loaded `BoardDTO`; ALWAYS
+            empty from `GET /api/v1/lists/board/{boardId}`, `POST /api/v1/lists` and
+            `PUT /api/v1/lists/{id}`.
+          items:
+            $ref: '#/components/schemas/CardDTO'
+        createdAt:
+          type: [string, 'null']
+          format: date-time
+        updatedAt:
+          type: [string, 'null']
+          format: date-time
+
+    CardDTO:
+      type: object
+      required: [id, title, listId, labels]
+      properties:
+        id:
+          type: integer
+          format: int64
+        title:
+          type: string
+        description:
+          type: [string, 'null']
+        boardId:
+          type: [integer, 'null']
+          format: int64
+          description: Null when the card has no board association loaded.
+        listId:
+          type: integer
+          format: int64
+        listName:
+          type: string
+        position:
+          type: [integer, 'null']
+          format: int32
+        assignedToId:
+          type: [integer, 'null']
+          format: int64
+        assignedToUsername:
+          type: [string, 'null']
+        assignedToFullName:
+          type: [string, 'null']
+        priority:
+          $ref: '#/components/schemas/Priority'
+        dueDate:
+          type: [string, 'null']
+          format: date-time
+          description: >-
+            A `LocalDateTime` at start of day — NOT the `date` the request accepts. Echoing this
+            value back into a create or update request is rejected with 400.
+          examples: ['2026-12-31T00:00:00']
+        labels:
+          type: array
+          items:
+            $ref: '#/components/schemas/LabelDTO'
+        createdAt:
+          type: [string, 'null']
+          format: date-time
+        updatedAt:
+          type: [string, 'null']
+          format: date-time
+
+    LabelDTO:
+      type: object
+      required: [id, name, boardId]
+      properties:
+        id:
+          type: integer
+          format: int64
+        name:
+          type: string
+        color:
+          type: [string, 'null']
+        boardId:
+          type: integer
+          format: int64
+        createdAt:
+          type: [string, 'null']
+          format: date-time
+        updatedAt:
+          type: [string, 'null']
+          format: date-time
+
+    CommentDTO:
+      type: object
+      required: [id, cardId, content, edited]
+      properties:
+        id:
+          type: integer
+          format: int64
+        cardId:
+          type: integer
+          format: int64
+        authorId:
+          type: [integer, 'null']
+          format: int64
+          description: Null once the author's account is gone.
+        authorUsername:
+          type: [string, 'null']
+        authorFullName:
+          type: [string, 'null']
+        content:
+          type: string
+        edited:
+          type: boolean
+        createdAt:
+          type: [string, 'null']
+          format: date-time
+        updatedAt:
+          type: [string, 'null']
+          format: date-time
+
+    ActivityLogDTO:
+      type: object
+      required: [id, boardId, metadata]
+      properties:
+        id:
+          type: integer
+          format: int64
+        boardId:
+          type: integer
+          format: int64
+        boardName:
+          type: string
+        userId:
+          type: [integer, 'null']
+          format: int64
+          description: Null for system-initiated activity.
+        username:
+          type: [string, 'null']
+        activityType:
+          $ref: '#/components/schemas/ActivityType'
+        description:
+          type: [string, 'null']
+        metadata:
+          type: object
+          description: >-
+            Free-form persisted JSON; `{}` when nothing was captured. Not copied defensively, so
+            individual values may be null.
+          additionalProperties: true
+        createdAt:
+          type: [string, 'null']
+          format: date-time
+
+    NotificationDTO:
+      type: object
+      required: [id, type, read]
+      properties:
+        id:
+          type: integer
+          format: int64
+        type:
+          allOf:
+            - $ref: '#/components/schemas/NotificationType'
+          description: Flattened to the enum's name by the mapper; typed as `String` on the record.
+        title:
+          type: [string, 'null']
+        message:
+          type: [string, 'null']
+        referenceId:
+          type: [integer, 'null']
+          format: int64
+        referenceType:
+          type: [string, 'null']
+        read:
+          type: boolean
+        createdAt:
+          type: [string, 'null']
+          format: date-time
+
+    NotificationPage:
+      type: object
+      description: >-
+        A Spring Data `Page<NotificationDTO>` serialized by Jackson. The properties below are the
+        ones the page contract guarantees and that the frontend reads; the `sort` and `pageable`
+        sub-objects Spring also emits are version-dependent and were not verified against a
+        running instance, so they are not modelled here.
+      required: [content, totalElements, totalPages]
+      properties:
+        content:
+          type: array
+          items:
+            $ref: '#/components/schemas/NotificationDTO'
+        totalElements:
+          type: integer
+          format: int64
+        totalPages:
+          type: integer
+          format: int32
+        number:
+          type: integer
+          format: int32
+          description: Zero-based index of the current page.
+        size:
+          type: integer
+          format: int32
+        numberOfElements:
+          type: integer
+          format: int32
+        first:
+          type: boolean
+        last:
+          type: boolean
+        empty:
+          type: boolean
+
+    UnreadCountResponse:
+      type: object
+      description: Inline `Map.of("count", long)` from `NotificationController`.
+      required: [count]
+      properties:
+        count:
+          type: integer
+          format: int64
+
+    MarkAllReadResponse:
+      type: object
+      description: Inline `Map.of("updated", int)` from `NotificationController`.
+      required: [updated]
+      properties:
+        updated:
+          type: integer
+          format: int32
+
+    AnalyticsMetricsResponse:
+      type: object
+      required: [metrics, timestamp]
+      properties:
+        metrics:
+          type: object
+          description: >-
+            Raw counter name to value, e.g. `cards_created_total`, `cards_moved_total`,
+            `boards_created_total`, `cards_created_priority_<priority>`. Never null.
+          additionalProperties:
+            type: integer
+            format: int64
+        timestamp:
+          type: integer
+          format: int64
+          description: Epoch milliseconds, from `System.currentTimeMillis()`.
+
+    AnalyticsOverviewResponse:
+      type: object
+      required: [totalCardsCreated, totalCardsMoved, totalBoardsCreated, totalListsCreated, avgMovesPerCard, timestamp]
+      properties:
+        totalCardsCreated:
+          type: integer
+          format: int64
+        totalCardsMoved:
+          type: integer
+          format: int64
+        totalBoardsCreated:
+          type: integer
+          format: int64
+        totalListsCreated:
+          type: integer
+          format: int64
+          description: A live `COUNT(*)` from the database, unlike the Redis-backed counters beside it.
+        avgMovesPerCard:
+          type: number
+          format: double
+          description: Rounded to two decimal places; `0` when no card has been created.
+        timestamp:
+          type: integer
+          format: int64
+
+    CardAnalyticsResponse:
+      type: object
+      required: [totalCreated, totalMoved, priorityDistribution, timestamp]
+      properties:
+        totalCreated:
+          type: integer
+          format: int64
+        totalMoved:
+          type: integer
+          format: int64
+        priorityDistribution:
+          type: object
+          description: >-
+            Keyed by the **lowercased** `Priority` constant — `low`, `medium`, `high`, `critical`.
+            Derived from `Priority.values()`, so every constant is always present and insertion
+            order follows enum order.
+          additionalProperties:
+            type: integer
+            format: int64
+        timestamp:
+          type: integer
+          format: int64
+
+    BoardAnalyticsResponse:
+      type: object
+      required: [totalCreated, timestamp]
+      properties:
+        totalCreated:
+          type: integer
+          format: int64
+        timestamp:
+          type: integer
+          format: int64
+
+    MetricsResetResponse:
+      type: object
+      required: [message, removed, timestamp]
+      properties:
+        message:
+          type: string
+          const: 'All metrics have been reset'
+        removed:
+          type: integer
+          format: int64
+          description: How many counter keys were deleted.
+        timestamp:
+          type: integer
+          format: int64

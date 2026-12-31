@@ -13,6 +13,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.ObjectMapper;
 
+import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.List;
 
@@ -28,6 +29,10 @@ import java.util.List;
  * row being marked can republish it. Consumers deduplicate on the event id — see
  * {@code ConsumedEventGuard}.
  *
+ * <p>A sweep stops once it has spent {@code taskboard.outbox.batch-budget}, so a broker that stops
+ * confirming cannot hold a batch of row locks and a pooled connection for minutes. What it does not
+ * reach stays pending for the next sweep.
+ *
  * <p>After {@code taskboard.outbox.max-attempts} failures a row is parked by setting
  * {@code failed_at}, which takes it out of the pending query. Without that cap a payload that can
  * never be deserialized was retried every second indefinitely.
@@ -41,6 +46,7 @@ public class OutboxRelay {
     private final EventPublisher eventPublisher;
     private final ObjectMapper objectMapper;
     private final int batchSize;
+    private final Duration batchBudget;
     private final int retentionHours;
     private final int maxAttempts;
 
@@ -48,7 +54,8 @@ public class OutboxRelay {
                        ConsumedEventRepository consumedEventRepository,
                        EventPublisher eventPublisher,
                        ObjectMapper objectMapper,
-                       @Value("${taskboard.outbox.batch-size:100}") int batchSize,
+                       @Value("${taskboard.outbox.batch-size:20}") int batchSize,
+                       @Value("${taskboard.outbox.batch-budget:PT2S}") Duration batchBudget,
                        @Value("${taskboard.outbox.retention-hours:24}") int retentionHours,
                        @Value("${taskboard.outbox.max-attempts:10}") int maxAttempts) {
         this.outboxRepository = outboxRepository;
@@ -56,6 +63,7 @@ public class OutboxRelay {
         this.eventPublisher = eventPublisher;
         this.objectMapper = objectMapper;
         this.batchSize = batchSize;
+        this.batchBudget = batchBudget;
         this.retentionHours = retentionHours;
         this.maxAttempts = maxAttempts;
     }
@@ -70,8 +78,23 @@ public class OutboxRelay {
         }
 
         log.debug("Relaying {} outbox event(s)", pending.size());
+
+        // Every row in this batch is held `FOR UPDATE` until the transaction commits, and each
+        // publish blocks on the template's retries plus the confirm wait. A broker that accepts
+        // connections but stops confirming would otherwise keep the whole batch locked — and a
+        // pooled connection with it — for as long as that takes. Rows left unpublished keep
+        // `published_at` null and are picked up by the next sweep, so stopping early loses nothing.
+        long deadline = System.nanoTime() + batchBudget.toNanos();
+        int relayed = 0;
         for (OutboxEvent row : pending) {
             relay(row);
+            relayed++;
+            if (relayed < pending.size() && System.nanoTime() - deadline >= 0) {
+                log.warn("Outbox batch budget of {} spent after {} of {} event(s); "
+                                + "leaving the rest for the next sweep",
+                        batchBudget, relayed, pending.size());
+                break;
+            }
         }
     }
 

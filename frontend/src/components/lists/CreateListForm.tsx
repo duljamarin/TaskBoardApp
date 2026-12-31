@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useBoardStore } from '../../store/boardStore';
+import { errorMessage } from '../../api/errors';
 import { Button } from '../common/Button';
 
 interface CreateListFormProps {
@@ -33,8 +34,8 @@ export const CreateListForm: React.FC<CreateListFormProps> = ({
       });
       setName('');
       onSuccess();
-    } catch (err: any) {
-      setError(err.message || 'Failed to create list');
+    } catch (err) {
+      setError(errorMessage(err, 'Failed to create list'));
     }
   };
 

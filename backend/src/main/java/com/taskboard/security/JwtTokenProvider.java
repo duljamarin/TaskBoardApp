@@ -119,7 +119,13 @@ public class JwtTokenProvider {
                 return Optional.empty();
             }
             return Optional.of(claims);
-        } catch (SecurityException ex) {
+        } catch (SignatureException ex) {
+            // io.jsonwebtoken.SignatureException, and so also its io.jsonwebtoken.security subclass,
+            // which is what jjwt actually throws for a bad signature. This clause previously named
+            // SecurityException, but io.jsonwebtoken has no such type — only
+            // io.jsonwebtoken.security.SecurityException, which the wildcard import above does not
+            // reach — so it bound java.lang.SecurityException and never matched. A forged token
+            // escaped this method instead of being reported as unreadable.
             log.debug("Invalid JWT signature: {}", ex.getMessage());
         } catch (MalformedJwtException ex) {
             log.debug("Invalid JWT token: {}", ex.getMessage());
@@ -127,6 +133,11 @@ public class JwtTokenProvider {
             log.debug("Expired JWT token: {}", ex.getMessage());
         } catch (UnsupportedJwtException ex) {
             log.debug("Unsupported JWT token: {}", ex.getMessage());
+        } catch (JwtException ex) {
+            // Backstop for the rest of the hierarchy. Callers treat an empty Optional as "reject",
+            // and nothing maps JwtException to a response, so anything escaping here becomes a 500
+            // on what is really an invalid-credentials path.
+            log.debug("Rejected JWT token: {}", ex.getMessage());
         } catch (IllegalArgumentException ex) {
             log.debug("JWT claims string is empty: {}", ex.getMessage());
         }

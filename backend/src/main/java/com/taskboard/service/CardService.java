@@ -66,14 +66,6 @@ public class CardService {
     public CardDTO createCard(CreateCardRequest request, Long userId) {
         log.info("Creating new card: {} in list: {} by user: {}", request.title(), request.listId(), userId);
 
-        BoardList list = listRepository.findById(request.listId())
-                .orElseThrow(() -> new ResourceNotFoundException("List", "id", request.listId()));
-
-        User assignedTo = resolveAssignee(request.assignedToId());
-
-        User creator = userRepository.findById(userId)
-                .orElseThrow(() -> new ResourceNotFoundException("User", "id", userId));
-
         // Lock the list row to serialize concurrent position calculations
         listRepository.findByIdForUpdate(request.listId())
                 .orElseThrow(() -> new ResourceNotFoundException("List", "id", request.listId()));
@@ -88,6 +80,19 @@ public class CardService {
             position = Math.min(request.position(), cardCount);
             cardRepository.incrementPositionsFrom(request.listId(), position);
         }
+
+        // Read after the shift, not before it. `incrementPositionsFrom` is
+        // `@Modifying(clearAutomatically = true)`, so it detaches everything read earlier in this
+        // transaction and unsets the session on `BoardList.board`'s uninitialized LAZY proxy —
+        // `card.getBoard()` below could then not navigate it. In the no-shift path nothing was
+        // cleared and this resolves from the persistence context without a second select.
+        BoardList list = listRepository.findById(request.listId())
+                .orElseThrow(() -> new ResourceNotFoundException("List", "id", request.listId()));
+
+        User assignedTo = resolveAssignee(request.assignedToId());
+
+        User creator = userRepository.findById(userId)
+                .orElseThrow(() -> new ResourceNotFoundException("User", "id", userId));
 
         Card card = Card.builder()
                 .title(request.title())

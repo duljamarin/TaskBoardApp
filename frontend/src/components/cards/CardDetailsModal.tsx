@@ -8,6 +8,7 @@ import { CommentSection } from '@/components';
 import { LabelBadge } from '@/components';
 import { LabelPicker } from '@/components';
 import { labelApi } from '@/api';
+import { errorMessage } from '@/api/errors';
 
 interface CardDetailsModalProps {
   isOpen: boolean;
@@ -62,8 +63,8 @@ export const CardDetailsModal: React.FC<CardDetailsModalProps> = ({ isOpen, onCl
         assignedToId: card.assignedToId,
       });
       setIsEditing(false);
-    } catch (err: any) {
-      setError(err.message || 'Failed to update card');
+    } catch (err) {
+      setError(errorMessage(err, 'Failed to update card'));
     }
   };
 
@@ -72,8 +73,8 @@ export const CardDetailsModal: React.FC<CardDetailsModalProps> = ({ isOpen, onCl
       try {
         await deleteCard(card.id);
         onClose();
-      } catch (err: any) {
-        setError(err.message || 'Failed to delete card');
+      } catch (err) {
+        setError(errorMessage(err, 'Failed to delete card'));
       }
     }
   };

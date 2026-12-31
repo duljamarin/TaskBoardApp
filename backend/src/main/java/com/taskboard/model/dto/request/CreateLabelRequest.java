@@ -17,10 +17,14 @@ public record CreateLabelRequest(
         String color
 ) {
 
-    /** Applied when the client omits a colour. */
+    /**
+     * Applied by {@code LabelService.createLabel} when the client omits a colour.
+     *
+     * <p>Deliberately <em>not</em> defaulted in a compact constructor, unlike
+     * {@link CreateBoardRequest}: this record serves update as well as create, and update needs to
+     * tell "no colour supplied" from "set the colour to this". Normalising null here made
+     * {@code updateLabel}'s {@code request.color() != null} guard always true, so renaming a label
+     * silently repainted it with the default.
+     */
     public static final String DEFAULT_COLOR = "#3498db";
-
-    public CreateLabelRequest {
-        color = color == null ? DEFAULT_COLOR : color;
-    }
 }

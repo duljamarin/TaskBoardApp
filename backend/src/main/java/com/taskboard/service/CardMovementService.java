@@ -138,6 +138,10 @@ public class CardMovementService {
      * list is locked too and the slot read again. Each pass either confirms the card's list under a
      * lock or observes a move that has already committed, so the loop converges — the bound only
      * stops a pathological stream of concurrent moves from spinning.
+     *
+     * <p>The bound is followed by one more read rather than an immediate conflict: the final pass
+     * acquires a lock and would otherwise fail while holding the very thing that makes the slot
+     * stable.
      */
     private CardSlotProjection lockListsAndReadSlot(Long cardId, Long targetListId) {
         Long lockedSourceListId = null;
@@ -153,6 +157,15 @@ public class CardMovementService {
 
             lockedSourceListId = slot.getListId();
             lockLists(lockedSourceListId, targetListId);
+        }
+
+        // The last pass took a lock and then had no pass left to use it. One more read either
+        // confirms the slot under the lock this transaction now holds — in which case the move can
+        // go ahead — or shows the card has moved again and the conflict is real.
+        CardSlotProjection slot = cardRepository.findSlotById(cardId)
+                .orElseThrow(() -> new ResourceNotFoundException("Card", "id", cardId));
+        if (slot.getListId().equals(lockedSourceListId)) {
+            return slot;
         }
 
         throw new ConflictException(
